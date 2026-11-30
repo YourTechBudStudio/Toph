@@ -1,11 +1,17 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 import electron from 'electron';
 
 import { shortcutChordToGnomeBinding } from '@toph/desktop-contracts';
 
+import {
+  openShortcutTriggerChannel,
+  shellQuote,
+  type ShortcutTriggerChannel,
+} from './shortcut-trigger.linux.ts';
 import {
   createShortcutSupport,
   type GnomeShortcutApi,
@@ -24,14 +30,12 @@ const GNOME_TOPH_DICTATION_PATH =
 const GNOME_TOPH_RULE_SWITCHER_PATH =
   '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/toph-rule-switcher/';
 
+const TRIGGER_SOCKET_NAME = 'toph-shortcut-trigger.sock';
+
 let globalShortcutsPortalPromise: Promise<boolean> | null = null;
 
 function describeError(error: unknown) {
   return error instanceof Error ? error.message : 'Unknown error';
-}
-
-function shellQuote(value: string) {
-  return `'${value.replaceAll("'", "'\"'\"'")}'`;
 }
 
 function quoteVariantString(value: string) {
@@ -103,10 +107,10 @@ async function shouldUseGnomeShortcutFallback(options: {
   };
 }
 
+/** The command that starts Toph, without the shortcut flag callers append to it. */
 function getShortcutLauncherCommand(
   config: ShortcutPlatformBackendOptions['config'],
   environment: ShortcutPlatformBackendOptions['environment'],
-  flag: string,
 ) {
   const isPackaged = environment.isPackaged ?? app?.isPackaged ?? false;
   const launcherPath = isPackaged
@@ -117,10 +121,10 @@ function getShortcutLauncherCommand(
   }
 
   if (isPackaged) {
-    return `${shellQuote(launcherPath)} --no-sandbox ${flag}`;
+    return `${shellQuote(launcherPath)} --no-sandbox`;
   }
 
-  return `sh ${shellQuote(launcherPath)} ${flag}`;
+  return `sh ${shellQuote(launcherPath)}`;
 }
 
 async function installGnomeShortcuts(shortcuts: GnomeShortcutInstallRequest[]) {
@@ -175,30 +179,73 @@ export function createLinuxShortcutBackend(
     suspendShortcut: suspendGnomeShortcut,
   };
   let activeBackend: 'electron-global-shortcut' | 'gnome-custom-shortcut' | null = null;
+  let triggerChannel: ShortcutTriggerChannel | null = null;
+
+  // Without the channel a shortcut still works, but every press starts a second
+  // copy of Toph just to reach this one, which takes over a second.
+  const ensureTriggerChannel = async (launcherCommand: string) => {
+    if (triggerChannel) {
+      return triggerChannel;
+    }
+
+    const { runtimeDirectory } = options.environment;
+    const { triggerScriptPath, toggleCaptureFlag, ruleSwitcherFlag } = options.config;
+    if (!runtimeDirectory || !triggerScriptPath) {
+      options.logger.info('Shortcut trigger channel is unavailable; shortcuts will start Toph.', {
+        hasRuntimeDirectory: Boolean(runtimeDirectory),
+        hasTriggerScriptPath: Boolean(triggerScriptPath),
+      });
+      return null;
+    }
+
+    try {
+      triggerChannel = await openShortcutTriggerChannel({
+        socketPath: join(runtimeDirectory, TRIGGER_SOCKET_NAME),
+        scriptPath: triggerScriptPath,
+        flags: [toggleCaptureFlag, ruleSwitcherFlag],
+        launcherCommand,
+        onTrigger: (flag) => {
+          if (flag === toggleCaptureFlag) {
+            options.onDictationTrigger();
+            return;
+          }
+
+          options.onRuleSwitcherTrigger();
+        },
+        onError: (error) => {
+          options.logger.warn('Shortcut trigger channel failed.', {
+            detail: describeError(error),
+          });
+        },
+      });
+    } catch (error) {
+      options.logger.warn('Shortcut trigger channel could not open; shortcuts will start Toph.', {
+        detail: describeError(error),
+      });
+    }
+
+    return triggerChannel;
+  };
 
   const registerGnomeShortcuts: ShortcutPlatformBackend['registerShortcuts'] = async (chords) => {
     options.electronBackend.unregister();
     activeBackend = 'gnome-custom-shortcut';
     try {
+      const launcherCommand = getShortcutLauncherCommand(options.config, options.environment);
+      const channel = await ensureTriggerChannel(launcherCommand);
+      const commandFor = (flag: string) =>
+        channel ? channel.commandFor(flag) : `${launcherCommand} ${flag}`;
       const shortcuts = [
         {
           path: GNOME_TOPH_DICTATION_PATH,
           name: 'Toph Toggle Dictation',
-          command: getShortcutLauncherCommand(
-            options.config,
-            options.environment,
-            options.config.toggleCaptureFlag,
-          ),
+          command: commandFor(options.config.toggleCaptureFlag),
           binding: shortcutChordToGnomeBinding(chords.dictation),
         },
         {
           path: GNOME_TOPH_RULE_SWITCHER_PATH,
           name: 'Toph Rule Switcher',
-          command: getShortcutLauncherCommand(
-            options.config,
-            options.environment,
-            options.config.ruleSwitcherFlag,
-          ),
+          command: commandFor(options.config.ruleSwitcherFlag),
           binding: shortcutChordToGnomeBinding(chords.ruleSwitcher),
         },
       ];
@@ -288,6 +335,8 @@ export function createLinuxShortcutBackend(
 
     unregister() {
       options.electronBackend.unregister();
+      triggerChannel?.close();
+      triggerChannel = null;
     },
   };
 }

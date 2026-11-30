@@ -29,6 +29,7 @@ async function createStore() {
     recordingsDirectory: join(dataDirectory, 'recordings'),
     diagnosticsDirectory: join(dataDirectory, 'diagnostics'),
     transcriptionDiagnosticsPath: join(dataDirectory, 'diagnostics', 'transcription.jsonl'),
+    shortcutTriggerScriptPath: join(dataDirectory, 'shortcut-trigger.sh'),
   } satisfies TophDataPaths;
 
   const store = await createRecordingSessionStore({ paths, migrationsFolder });
