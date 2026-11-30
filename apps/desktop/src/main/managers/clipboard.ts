@@ -5,6 +5,7 @@ import { clipboard, systemPreferences } from 'electron';
 
 import type { PasteAttempt, PasteSupport } from '@toph/desktop-contracts';
 
+import { readLinuxCurrentDesktop } from '../platform/linux/desktop-environment.ts';
 import { createWindowsClipboardManager } from './clipboard.windows';
 
 const execFileAsync = promisify(execFile);
@@ -21,11 +22,12 @@ export interface ClipboardManager {
 }
 
 const sessionType = (process.env.XDG_SESSION_TYPE ?? '').toLowerCase();
-const currentDesktop = (
-  process.env.XDG_CURRENT_DESKTOP ??
-  process.env.DESKTOP_SESSION ??
-  ''
-).toLowerCase();
+const currentDesktop = (readLinuxCurrentDesktop() ?? '').toLowerCase();
+// GNOME on Wayland (which Electron may report as "Unity") blocks synthetic
+// input, so paste there only works through ydotool's uinput device.
+const isGnomeLikeDesktop = ['gnome', 'ubuntu', 'unity'].some((name) =>
+  currentDesktop.includes(name),
+);
 
 let helperPromise: Promise<PasteHelper | null> | null = null;
 
@@ -65,27 +67,6 @@ async function resolveHelper(
 
   helperPromise = (async () => {
     const isWayland = sessionType === 'wayland';
-    const isGnome = currentDesktop.includes('gnome');
-
-    if (isWayland && isGnome) {
-      if (await commandExists('ydotool')) {
-        return {
-          name: 'ydotool',
-          args: ['key', '29:1', '42:1', '47:1', '47:0', '42:0', '29:0'],
-          supported: true,
-        };
-      }
-
-      return null;
-    }
-
-    if (isWayland && (await commandExists('wtype'))) {
-      return {
-        name: 'wtype',
-        args: ['-M', 'ctrl', '-M', 'shift', 'v', '-m', 'shift', '-m', 'ctrl'],
-        supported: true,
-      };
-    }
 
     if (await commandExists('ydotool')) {
       return {
@@ -150,11 +131,11 @@ function createLinuxClipboardManager(): ClipboardManager {
         };
       }
 
-      if (sessionType === 'wayland' && currentDesktop.includes('gnome')) {
+      if (sessionType === 'wayland' && isGnomeLikeDesktop) {
         return {
           helper: null,
           detail:
-            'Clipboard-first mode is active. GNOME on Wayland blocks synthetic paste unless a helper like ydotool is available.',
+            'Clipboard-first mode is active. GNOME on Wayland blocks synthetic paste unless ydotool is available with ydotoold running.',
         };
       }
 
@@ -162,7 +143,7 @@ function createLinuxClipboardManager(): ClipboardManager {
         return {
           helper: null,
           detail:
-            'Clipboard-first mode is active. Auto-paste needs a compositor-compatible helper on Wayland.',
+            'Clipboard-first mode is active. Auto-paste on Wayland needs ydotool with ydotoold running.',
         };
       }
 

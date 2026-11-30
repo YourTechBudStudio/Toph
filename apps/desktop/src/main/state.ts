@@ -21,6 +21,8 @@ import {
   type VadRuntimeStatus,
 } from '@toph/desktop-contracts';
 
+import { readLinuxCurrentDesktop } from './platform/linux/desktop-environment.ts';
+
 export interface ShortcutStateSupport {
   backend: AppState['shortcut']['backend'];
   registered: boolean;
@@ -116,7 +118,7 @@ function createInitialState(options: { appVersion: string }): AppState {
     environment: {
       platform: process.platform,
       sessionType: process.env.XDG_SESSION_TYPE ?? 'unknown',
-      currentDesktop: process.env.XDG_CURRENT_DESKTOP ?? process.env.DESKTOP_SESSION ?? 'unknown',
+      currentDesktop: readLinuxCurrentDesktop() ?? 'unknown',
     },
     // Filled by the provider service as soon as it publishes; the registry owns what a provider is,
     // so this snapshot no longer describes one.

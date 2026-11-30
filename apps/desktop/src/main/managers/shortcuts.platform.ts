@@ -7,6 +7,7 @@ import {
   type ShortcutChord,
 } from '@toph/desktop-contracts';
 
+import { readLinuxCurrentDesktop } from '../platform/linux/desktop-environment.ts';
 import type { ShortcutStateSupport } from '../state';
 
 const { app, globalShortcut } = electron;
@@ -91,11 +92,7 @@ export function createProcessShortcutEnvironment(): ShortcutEnvironment {
   return {
     platform: process.platform,
     sessionType: (process.env.XDG_SESSION_TYPE ?? '').toLowerCase(),
-    currentDesktop: (
-      process.env.XDG_CURRENT_DESKTOP ??
-      process.env.DESKTOP_SESSION ??
-      ''
-    ).toLowerCase(),
+    currentDesktop: (readLinuxCurrentDesktop() ?? '').toLowerCase(),
     isPackaged: app?.isPackaged ?? false,
     appImagePath: process.env.APPIMAGE ?? '',
   };
