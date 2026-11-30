@@ -449,6 +449,7 @@ export async function bootstrap(options: {
     stateStore,
     config: {
       launcherScriptPath: join(mainBundleDir, '../../../../scripts/toph-desktop.sh'),
+      triggerScriptPath: dataPaths.shortcutTriggerScriptPath,
       toggleCaptureFlag: options.toggleCaptureFlag,
       ruleSwitcherFlag: options.ruleSwitcherFlag,
     },

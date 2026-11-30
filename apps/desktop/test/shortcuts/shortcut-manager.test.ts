@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 
 import {
   shortcutChordToElectronAccelerator,
@@ -545,4 +550,115 @@ test('production manager uses stable AppImage launcher for GNOME fallback', asyn
       },
     ],
   );
+});
+
+test(
+  'GNOME fallback shortcuts reach the running app through the trigger script',
+  {
+    skip: process.platform !== 'linux',
+  },
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'toph-shortcuts-'));
+    const triggerScriptPath = join(directory, 'shortcut-trigger.sh');
+    const installedCommands: string[] = [];
+    const triggers: string[] = [];
+    const manager = createShortcutManager({
+      stateStore: createStateStore(),
+      config: {
+        launcherScriptPath: '/bin/sh',
+        triggerScriptPath,
+        toggleCaptureFlag: '--toggle-capture',
+        ruleSwitcherFlag: '--rule-switcher',
+      },
+      onDictationTrigger: () => {
+        triggers.push('dictation');
+      },
+      onRuleSwitcherTrigger: () => {
+        triggers.push('rule-switcher');
+      },
+      persistDictationShortcut: async () => {},
+      persistRuleSwitcherShortcut: async () => {},
+      shortcutApi: createGlobalShortcutApi([false]),
+      environment: { ...unityWaylandEnvironment, runtimeDirectory: directory },
+      supportsGlobalShortcutsPortal: async () => false,
+      gnomeShortcutApi: {
+        async installShortcuts(shortcuts) {
+          installedCommands.push(...shortcuts.map((shortcut) => shortcut.command));
+        },
+        async suspendShortcut() {},
+      },
+      logger: noopLogger,
+    });
+
+    try {
+      await manager.registerSavedShortcuts({
+        dictation: defaultChord,
+        ruleSwitcher: ruleSwitcherChord,
+      });
+
+      assert.deepEqual(installedCommands, [
+        `sh '${triggerScriptPath}' --toggle-capture`,
+        `sh '${triggerScriptPath}' --rule-switcher`,
+      ]);
+
+      for (const command of installedCommands) {
+        await promisify(execFile)('/bin/sh', ['-c', command]);
+      }
+      const deadline = Date.now() + 2_000;
+      while (triggers.length < 2 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+
+      assert.deepEqual(triggers, ['dictation', 'rule-switcher']);
+    } finally {
+      manager.unregister();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test('GNOME fallback shortcuts start Toph when the trigger channel cannot open', async () => {
+  const installedCommands: string[] = [];
+  const warnings: string[] = [];
+  const manager = createShortcutManager({
+    stateStore: createStateStore(),
+    config: {
+      launcherScriptPath: '/bin/sh',
+      triggerScriptPath: '/nonexistent-toph-runtime/shortcut-trigger.sh',
+      toggleCaptureFlag: '--toggle-capture',
+      ruleSwitcherFlag: '--rule-switcher',
+    },
+    onDictationTrigger: () => {},
+    onRuleSwitcherTrigger: () => {},
+    persistDictationShortcut: async () => {},
+    persistRuleSwitcherShortcut: async () => {},
+    shortcutApi: createGlobalShortcutApi([false]),
+    environment: { ...unityWaylandEnvironment, runtimeDirectory: '/nonexistent-toph-runtime' },
+    supportsGlobalShortcutsPortal: async () => false,
+    gnomeShortcutApi: {
+      async installShortcuts(shortcuts) {
+        installedCommands.push(...shortcuts.map((shortcut) => shortcut.command));
+      },
+      async suspendShortcut() {},
+    },
+    logger: {
+      info() {},
+      warn(message) {
+        warnings.push(message);
+      },
+    },
+  });
+
+  await manager.registerSavedShortcuts({
+    dictation: defaultChord,
+    ruleSwitcher: ruleSwitcherChord,
+  });
+
+  assert.deepEqual(installedCommands, [
+    "sh '/bin/sh' --toggle-capture",
+    "sh '/bin/sh' --rule-switcher",
+  ]);
+  assert.deepEqual(warnings, [
+    'Shortcut trigger channel could not open; shortcuts will start Toph.',
+  ]);
 });

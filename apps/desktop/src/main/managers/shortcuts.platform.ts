@@ -14,6 +14,11 @@ const { app, globalShortcut } = electron;
 
 export interface ShortcutManagerConfig {
   launcherScriptPath: string;
+  /**
+   * Where the GNOME custom shortcut fallback writes the script its shortcuts
+   * run. Without it, every shortcut press starts Toph to reach the running app.
+   */
+  triggerScriptPath?: string;
   toggleCaptureFlag: string;
   ruleSwitcherFlag: string;
 }
@@ -34,6 +39,8 @@ export interface ShortcutEnvironment {
   currentDesktop: string;
   isPackaged?: boolean;
   appImagePath?: string;
+  /** Per-user runtime directory (`XDG_RUNTIME_DIR`), private to the user and cleared at logout. */
+  runtimeDirectory?: string;
 }
 
 export interface GnomeShortcutInstallRequest {
@@ -95,6 +102,7 @@ export function createProcessShortcutEnvironment(): ShortcutEnvironment {
     currentDesktop: (readLinuxCurrentDesktop() ?? '').toLowerCase(),
     isPackaged: app?.isPackaged ?? false,
     appImagePath: process.env.APPIMAGE ?? '',
+    runtimeDirectory: process.env.XDG_RUNTIME_DIR ?? '',
   };
 }
 
