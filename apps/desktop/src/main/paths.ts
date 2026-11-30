@@ -29,6 +29,7 @@ export interface TophDataPaths {
   recordingsDirectory: string;
   diagnosticsDirectory: string;
   transcriptionDiagnosticsPath: string;
+  shortcutTriggerScriptPath: string;
 }
 
 export async function resolveTophDataPaths(options: ResolveTophDataPathsOptions = {}) {
@@ -48,6 +49,7 @@ export async function resolveTophDataPaths(options: ResolveTophDataPathsOptions 
     recordingsDirectory: join(dataDirectory, 'recordings'),
     diagnosticsDirectory: join(dataDirectory, 'diagnostics'),
     transcriptionDiagnosticsPath: join(dataDirectory, 'diagnostics', 'transcription.jsonl'),
+    shortcutTriggerScriptPath: join(dataDirectory, 'shortcut-trigger.sh'),
   };
 
   await mkdir(paths.dataDirectory, { recursive: true });
