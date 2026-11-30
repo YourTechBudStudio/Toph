@@ -12,7 +12,7 @@ jobs:
   build-macos:
     name: Build signed macOS artifacts
     if: github.event_name == 'release' || github.ref == 'refs/heads/master'
-    runs-on: macos-14
+    runs-on: macos-15
     environment: Production
 
     steps:
