@@ -43,6 +43,15 @@ jobs:
           CSC_NAME: ${{ secrets.CSC_NAME }}
         run: pnpm run dist:mac
 
+      # Installed copies on a macOS older than this build supports must not be
+      # offered it. Nothing below may upload a manifest without that floor.
+      - name: Verify the macOS update manifest declares its minimum OS
+        run: |
+          if ! grep -Eq '^minimumSystemVersion: [0-9]+\.[0-9]+\.[0-9]+$' apps/desktop/dist/latest-mac.yml; then
+            echo "::error file=apps/desktop/dist/latest-mac.yml::latest-mac.yml has no minimumSystemVersion; refusing to publish it."
+            exit 1
+          fi
+
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v7
         with:

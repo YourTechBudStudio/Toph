@@ -292,7 +292,7 @@ export function createWindowsPasteRunner(
 }
 
 export function createWindowsClipboardManager(options: {
-  copyText: (text: string) => PasteAttempt | null;
+  copyText: (text: string) => Promise<PasteAttempt | null>;
   runner?: WindowsPasteRunner;
 }): ClipboardManager {
   const runner = options.runner ?? createWindowsPasteRunner();
@@ -315,7 +315,7 @@ export function createWindowsClipboardManager(options: {
     },
 
     async copyAndPasteText(text) {
-      const copyFailure = options.copyText(text);
+      const copyFailure = await options.copyText(text);
       if (copyFailure) {
         return copyFailure;
       }
