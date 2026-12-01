@@ -15,6 +15,12 @@ function isTophReady(state: AppState) {
   return state.providers.ready && state.permissions.ready && state.shortcut.registered;
 }
 
+// GNOME's AppIndicator extension can drop the icon-theme-path signal Electron
+// emits right after the tray registers (its proxy is still initialising), and
+// then keeps rendering a stale icon until the extension is reloaded. Re-sending
+// the icon once the extension has settled makes it pick up the real one.
+const LINUX_TRAY_ICON_RESEND_DELAY_MS = 2000;
+
 function usesAttachedContextMenu() {
   return process.platform === 'linux';
 }
@@ -97,6 +103,7 @@ export function createDesktopTrayController(options: {
   let tray: Tray | null = null;
   let contextMenu: Menu | null = null;
   let nativeThemeUpdated: (() => void) | null = null;
+  let iconResendTimer: NodeJS.Timeout | null = null;
 
   const refresh = () => {
     if (!tray) {
@@ -149,10 +156,22 @@ export function createDesktopTrayController(options: {
         nativeTheme.on('updated', nativeThemeUpdated);
       }
 
+      if (process.platform === 'linux') {
+        iconResendTimer = setTimeout(() => {
+          iconResendTimer = null;
+          tray?.setImage(createTrayIcon());
+        }, LINUX_TRAY_ICON_RESEND_DELAY_MS);
+      }
+
       refresh();
     },
     refresh,
     dispose() {
+      if (iconResendTimer) {
+        clearTimeout(iconResendTimer);
+        iconResendTimer = null;
+      }
+
       if (nativeThemeUpdated) {
         nativeTheme.off('updated', nativeThemeUpdated);
         nativeThemeUpdated = null;

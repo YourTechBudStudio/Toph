@@ -2,7 +2,7 @@
   "expo": {
     "name": "Toph",
     "slug": "toph",
-    "version": "0.1.2",
+    "version": "0.1.3",
     "icon": "../../assets/logo.png",
     "scheme": "toph",
     "userInterfaceStyle": "dark",
