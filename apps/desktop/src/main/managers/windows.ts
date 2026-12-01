@@ -186,6 +186,9 @@ export function createWindowManager(options: {
       skipTaskbar: true,
       focusable: false,
       hasShadow: false,
+      // Frameless windows get rounded corners by default; the pill draws its own
+      // shape inside a transparent window that must not be clipped or outlined.
+      roundedCorners: false,
       backgroundColor: '#00000000',
       alwaysOnTop: true,
       webPreferences: {

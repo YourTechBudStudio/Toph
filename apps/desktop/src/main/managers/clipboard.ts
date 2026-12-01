@@ -35,9 +35,11 @@ function describeError(error: unknown) {
   return error instanceof Error ? error.message : 'Unknown error';
 }
 
-function copyText(text: string): PasteAttempt | null {
+// Resolves once the text is on the clipboard, so a paste keystroke sent afterwards
+// pastes this text and not whatever the clipboard held before.
+async function copyText(text: string): Promise<PasteAttempt | null> {
   try {
-    clipboard.writeText(text);
+    await clipboard.writeText(text);
     return null;
   } catch (error) {
     return {
@@ -155,7 +157,7 @@ function createLinuxClipboardManager(): ClipboardManager {
     },
 
     async copyAndPasteText(text): Promise<PasteAttempt> {
-      const copyFailure = copyText(text);
+      const copyFailure = await copyText(text);
       if (copyFailure) {
         return copyFailure;
       }
@@ -222,7 +224,7 @@ function createMacClipboardManager(): ClipboardManager {
     },
 
     async copyAndPasteText(text) {
-      const copyFailure = copyText(text);
+      const copyFailure = await copyText(text);
       if (copyFailure) {
         return copyFailure;
       }
@@ -272,7 +274,7 @@ function createDefaultClipboardManager(): ClipboardManager {
     },
 
     async copyAndPasteText(text) {
-      const copyFailure = copyText(text);
+      const copyFailure = await copyText(text);
       if (copyFailure) {
         return copyFailure;
       }

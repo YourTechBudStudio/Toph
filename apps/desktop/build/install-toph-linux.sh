@@ -6,6 +6,8 @@
 #   $XDG_DATA_HOME/icons/hicolor/NxN/apps/Toph.png (launcher icons)
 #   ~/.local/bin/toph                              (terminal shortcut)
 # DESKTOP_NAME and StartupWMClass must match desktopName in apps/desktop/package.json.
+# src/main/platform/linux/launcher-entry.ts writes the same entry and icons on launch
+# for older installs; keep the two in sync (a test checks the shared constants).
 
 set -eu
 
