@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -33,6 +34,7 @@ import { createPermissionManager } from './managers/permissions';
 import { createShortcutManager } from './managers/shortcuts';
 import { createWindowManager } from './managers/windows';
 import { resolveTophDataPaths } from './paths';
+import { repairLegacyLinuxLauncher } from './platform/linux/launcher-entry';
 import { createPricingService } from './pricing/pricing-service';
 import { openAiSubProviderDefinition } from './providers/openai-sub/definition';
 import { openAiProviderDefinition } from './providers/openai/definition';
@@ -114,6 +116,21 @@ export async function bootstrap(options: {
 
   if (process.platform === 'darwin') {
     app.dock?.setIcon(macAppIconPath);
+  }
+  if (process.platform === 'linux') {
+    // Installs from before the install script have a launcher entry without an icon
+    // or window class, and the updater never replaces it. Runs in the background
+    // because a failure only leaves the launcher as it was.
+    void repairLegacyLinuxLauncher({ env: process.env, homeDirectory: homedir() }).then(
+      (result) => {
+        if (result.status === 'repaired') {
+          console.info(`Upgraded the Toph launcher entry at ${result.desktopEntryPath}`);
+        }
+      },
+      (error: unknown) => {
+        console.warn(describeUnexpectedError('Could not upgrade the Toph launcher entry:', error));
+      },
+    );
   }
 
   const updates = createDesktopUpdateCoordinator({
