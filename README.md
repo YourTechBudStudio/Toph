@@ -41,6 +41,9 @@ Download Toph from the [latest release](https://github.com/YourTechBudStudio/Top
 | Windows x64         | `Toph-*-win-x64-setup.exe`     | Run the installer; see the notes below.       |
 | Linux x64           | `Toph-*-linux-x86_64.AppImage` | Use the install/update steps below.           |
 
+Toph for macOS requires macOS 13 (Ventura) or later. A Mac on macOS 11 or 12
+keeps the last Toph version that supports it and is not offered newer updates.
+
 ### Automatic updates
 
 On every platform, Toph checks for updates shortly after launch and every

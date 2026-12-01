@@ -33,7 +33,7 @@ function createRunner(options: { inspectError?: Error; pasteError?: Error } = {}
 test('reports Windows SendInput when the helper probe succeeds', async () => {
   const harness = createRunner();
   const manager = createWindowsClipboardManager({
-    copyText: () => null,
+    copyText: async () => null,
     runner: harness.runner,
   });
 
@@ -47,7 +47,7 @@ test('reports Windows SendInput when the helper probe succeeds', async () => {
 test('reports clipboard-only support when the helper probe fails', async () => {
   const harness = createRunner({ inspectError: new Error('PowerShell is blocked') });
   const manager = createWindowsClipboardManager({
-    copyText: () => null,
+    copyText: async () => null,
     runner: harness.runner,
   });
 
@@ -61,7 +61,7 @@ test('reports clipboard-only support when the helper probe fails', async () => {
 test('copies text before attempting Windows paste', async () => {
   const events: string[] = [];
   const manager = createWindowsClipboardManager({
-    copyText(text) {
+    async copyText(text) {
       events.push(`copy:${text}`);
       return null;
     },
@@ -91,7 +91,7 @@ test('does not invoke SendInput when the clipboard write fails', async () => {
     copiedToClipboard: false,
   };
   const manager = createWindowsClipboardManager({
-    copyText: () => copyFailure,
+    copyText: async () => copyFailure,
     runner: harness.runner,
   });
 
@@ -102,7 +102,7 @@ test('does not invoke SendInput when the clipboard write fails', async () => {
 test('preserves the copied state when Windows input injection fails', async () => {
   const harness = createRunner({ pasteError: new Error('input blocked') });
   const manager = createWindowsClipboardManager({
-    copyText: () => null,
+    copyText: async () => null,
     runner: harness.runner,
   });
 

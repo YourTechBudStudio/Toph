@@ -47,4 +47,13 @@ fi
 export ELECTRON_DISABLE_SANDBOX=1
 export TOPH_DATA_DIRECTORY=${TOPH_DATA_DIRECTORY:-"$ROOT_DIR/.toph"}
 
+# Electron runs as a native Wayland client by default, and Wayland gives an app no
+# way to place a window or keep it above others, which the dictation overlay needs.
+# Run on X11 whenever an X server is reachable (XWayland in a Wayland session).
+# Keep this in step with the packaged launcher in apps/desktop/build/after-pack.cjs
+# and the dev runner in apps/desktop/scripts/electron-vite.mjs.
+if [ -n "${DISPLAY:-}" ]; then
+  exec "$ELECTRON_BIN" --no-sandbox --ozone-platform=x11 "$MAIN_ENTRY" "$@"
+fi
+
 exec "$ELECTRON_BIN" --no-sandbox "$MAIN_ENTRY" "$@"
