@@ -10,46 +10,14 @@ import trayIconLight from '../../../../assets/tray-icon-light.png?asset';
 import trayIconLight2x from '../../../../assets/tray-icon-light@2x.png?asset';
 import trayIconTemplate from '../../../../assets/tray-iconTemplate.png?asset';
 import trayIconTemplate2x from '../../../../assets/tray-iconTemplate@2x.png?asset';
+import {
+  createStatusNotifierTray,
+  type StatusNotifierMenuItem,
+  type StatusNotifierTray,
+} from './platform/linux/status-notifier-tray';
 
 function isTophReady(state: AppState) {
   return state.providers.ready && state.permissions.ready && state.shortcut.registered;
-}
-
-// GNOME's AppIndicator extension can drop the icon-theme-path signal Electron
-// emits right after the tray registers (its proxy is still initialising), and
-// then keeps rendering a stale icon until the extension is reloaded. Re-sending
-// the icon once the extension has settled makes it pick up the real one.
-const LINUX_TRAY_ICON_RESEND_DELAY_MS = 2000;
-
-function usesAttachedContextMenu() {
-  return process.platform === 'linux';
-}
-
-function configureTrayPlatformBehavior(options: {
-  tray: Tray;
-  getContextMenu: () => Menu | null;
-  openToph: () => void;
-}) {
-  const showContextMenu = () => {
-    const contextMenu = options.getContextMenu();
-    if (contextMenu) {
-      options.tray.popUpContextMenu(contextMenu);
-    }
-  };
-
-  if (process.platform === 'darwin') {
-    options.tray.on('click', showContextMenu);
-    options.tray.on('right-click', showContextMenu);
-    return;
-  }
-
-  if (usesAttachedContextMenu()) {
-    options.tray.on('click', options.openToph);
-    return;
-  }
-
-  options.tray.on('click', options.openToph);
-  options.tray.on('right-click', showContextMenu);
 }
 
 function getTrayIconPaths(): { icon1x: string; icon2x: string } {
@@ -88,6 +56,63 @@ function createTrayIcon() {
   return image;
 }
 
+/**
+ * The tray as each platform shows it. Linux publishes its own StatusNotifierItem
+ * because Electron's Linux tray icon races GNOME's AppIndicator extension (see
+ * status-notifier-tray.ts); macOS and Windows use Electron's Tray.
+ */
+interface PlatformTray {
+  setIcon: () => void;
+  setMenu: (items: StatusNotifierMenuItem[]) => void;
+  dispose: () => void;
+}
+
+function createLinuxTray(options: {
+  appName: string;
+  menu: StatusNotifierMenuItem[];
+  openToph: () => void;
+}): PlatformTray {
+  const tray: StatusNotifierTray = createStatusNotifierTray({
+    id: 'toph',
+    title: options.appName,
+    icon: createTrayIcon(),
+    menu: options.menu,
+    onActivate: options.openToph,
+  });
+
+  return {
+    setIcon: () => tray.setIcon(createTrayIcon()),
+    setMenu: tray.setMenu,
+    dispose: tray.dispose,
+  };
+}
+
+function createElectronTray(options: {
+  appName: string;
+  menu: StatusNotifierMenuItem[];
+  openToph: () => void;
+}): PlatformTray {
+  const tray = new Tray(createTrayIcon());
+  tray.setToolTip(options.appName);
+  let contextMenu = Menu.buildFromTemplate(options.menu);
+  const showContextMenu = () => tray.popUpContextMenu(contextMenu);
+
+  if (process.platform === 'darwin') {
+    tray.on('click', showContextMenu);
+  } else {
+    tray.on('click', options.openToph);
+  }
+  tray.on('right-click', showContextMenu);
+
+  return {
+    setIcon: () => tray.setImage(createTrayIcon()),
+    setMenu: (items) => {
+      contextMenu = Menu.buildFromTemplate(items);
+    },
+    dispose: () => tray.destroy(),
+  };
+}
+
 export interface DesktopTrayController {
   create: () => void;
   refresh: () => void;
@@ -100,37 +125,41 @@ export function createDesktopTrayController(options: {
   showSettings: () => void;
   quit: () => void;
 }): DesktopTrayController {
-  let tray: Tray | null = null;
-  let contextMenu: Menu | null = null;
+  let tray: PlatformTray | null = null;
   let nativeThemeUpdated: (() => void) | null = null;
-  let iconResendTimer: NodeJS.Timeout | null = null;
+  let menuStatusLabel: string | null = null;
 
+  const getStatusLabel = () =>
+    `Status: ${isTophReady(options.getState()) ? 'Ready' : 'Needs setup'}`;
+
+  const buildMenu = (statusLabel: string): StatusNotifierMenuItem[] => [
+    {
+      label: statusLabel,
+      enabled: false,
+    },
+    {
+      label: 'Open Toph',
+      click: options.showSettings,
+    },
+    {
+      type: 'separator',
+    },
+    {
+      label: 'Quit Toph',
+      click: options.quit,
+    },
+  ];
+
+  // The app state changes far more often than the menu's text does, and each menu
+  // update makes the tray host reload the menu.
   const refresh = () => {
-    if (!tray) {
+    const statusLabel = getStatusLabel();
+    if (!tray || statusLabel === menuStatusLabel) {
       return;
     }
 
-    const state = options.getState();
-    contextMenu = Menu.buildFromTemplate([
-      {
-        label: `Status: ${isTophReady(state) ? 'Ready' : 'Needs setup'}`,
-        enabled: false,
-      },
-      {
-        label: 'Open Toph',
-        click: options.showSettings,
-      },
-      {
-        type: 'separator',
-      },
-      {
-        label: 'Quit Toph',
-        click: options.quit,
-      },
-    ]);
-    if (usesAttachedContextMenu()) {
-      tray.setContextMenu(contextMenu);
-    }
+    menuStatusLabel = statusLabel;
+    tray.setMenu(buildMenu(statusLabel));
   };
 
   return {
@@ -139,47 +168,31 @@ export function createDesktopTrayController(options: {
         return;
       }
 
-      tray = new Tray(createTrayIcon());
-      tray.setToolTip(options.appName);
-      configureTrayPlatformBehavior({
-        tray,
-        getContextMenu: () => contextMenu,
+      const createPlatformTray = process.platform === 'linux' ? createLinuxTray : createElectronTray;
+      menuStatusLabel = getStatusLabel();
+      tray = createPlatformTray({
+        appName: options.appName,
+        menu: buildMenu(menuStatusLabel),
         openToph: options.showSettings,
       });
 
       if (process.platform !== 'darwin') {
         nativeThemeUpdated = () => {
-          if (tray) {
-            tray.setImage(createTrayIcon());
-          }
+          tray?.setIcon();
         };
         nativeTheme.on('updated', nativeThemeUpdated);
       }
-
-      if (process.platform === 'linux') {
-        iconResendTimer = setTimeout(() => {
-          iconResendTimer = null;
-          tray?.setImage(createTrayIcon());
-        }, LINUX_TRAY_ICON_RESEND_DELAY_MS);
-      }
-
-      refresh();
     },
     refresh,
     dispose() {
-      if (iconResendTimer) {
-        clearTimeout(iconResendTimer);
-        iconResendTimer = null;
-      }
-
       if (nativeThemeUpdated) {
         nativeTheme.off('updated', nativeThemeUpdated);
         nativeThemeUpdated = null;
       }
 
-      contextMenu = null;
-      tray?.destroy();
+      tray?.dispose();
       tray = null;
+      menuStatusLabel = null;
     },
   };
 }

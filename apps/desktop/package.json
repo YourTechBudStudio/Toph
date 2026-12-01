@@ -36,6 +36,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@homebridge/dbus-native": "^0.7.9",
     "@ricky0123/vad-web": "^0.0.30",
     "@toph/desktop-contracts": "workspace:*",
     "@toph/desktop-ui": "workspace:*",
