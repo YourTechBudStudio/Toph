@@ -156,7 +156,7 @@ function HomeScreen({
 
   return (
     <main
-      className={`relative h-screen overflow-y-auto px-10 pt-12 pb-10 max-[980px]:px-6 max-[980px]:pb-6 ${hiddenScrollbarClass}`}
+      className={`relative h-screen overflow-y-auto bg-canvas px-10 pt-12 pb-10 max-[980px]:px-6 max-[980px]:pb-6 ${hiddenScrollbarClass}`}
     >
       <AppBackdrop variant="home" />
 
@@ -239,7 +239,7 @@ function HomeScreen({
           </h2>
 
           {state.recentSessions.length > 0 ? (
-            <div className="flex flex-col overflow-hidden rounded-3xl border border-white/6 bg-white/3 divide-y divide-white/6">
+            <div className="flex flex-col overflow-hidden rounded-3xl border border-white/6 bg-canvas-elevated/55 divide-y divide-white/6">
               {state.recentSessions.map((session) => (
                 <DictationCard
                   key={session.id}
@@ -523,7 +523,7 @@ function HeaderDivider() {
 
 function StatCard({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-2xl border border-white/6 bg-white/3 px-4 py-3 transition-colors duration-200 hover:border-white/10">
+    <div className="rounded-2xl border border-white/6 bg-canvas-elevated/55 px-4 py-3 transition-colors duration-200 hover:border-white/10">
       <p className="m-0 font-display text-2xl tracking-[-0.03em] text-text-primary">{value}</p>
       <span className="text-xs font-medium tracking-wide text-text-tertiary uppercase">
         {label}

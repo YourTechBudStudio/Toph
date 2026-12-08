@@ -8,16 +8,17 @@ const backdropClassByVariant: Record<AppBackdropVariant, string> = {
     'bg-[linear-gradient(128deg,rgba(145,215,227,0.1),transparent_34%),linear-gradient(305deg,rgba(198,160,246,0.09),transparent_36%),linear-gradient(210deg,rgba(245,169,127,0.06),transparent_44%)]',
 };
 
-export function AppBackdrop({
-  variant,
-  fixed = false,
-}: {
-  variant: AppBackdropVariant;
-  fixed?: boolean;
-}) {
+/**
+ * The window's decorative gradient layer. It is always pinned to the viewport (`fixed inset-0`) so
+ * it never scrolls with the content: sized to a scroll container instead, it ends partway down a
+ * long list and leaves a hard seam. `fixed` resolves against the viewport only while no ancestor
+ * sets `transform`, `filter`, `backdrop-filter`, `will-change` or `contain`, so keep those off the
+ * screens' `<main>` wrappers.
+ */
+export function AppBackdrop({ variant }: { variant: AppBackdropVariant }) {
   return (
     <div
-      className={`pointer-events-none ${fixed ? 'fixed inset-0' : 'absolute -inset-[10%]'} ${backdropClassByVariant[variant]}`}
+      className={`pointer-events-none fixed inset-0 ${backdropClassByVariant[variant]}`}
       aria-hidden="true"
     />
   );
