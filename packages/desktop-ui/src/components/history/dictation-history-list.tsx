@@ -160,7 +160,7 @@ export function DictationHistoryList({
       {items.length > 0 ? (
         <div ref={listContainerRef}>
           <div
-            className="relative overflow-hidden rounded-3xl border border-white/6 bg-white/3"
+            className="relative overflow-hidden rounded-3xl border border-white/6 bg-canvas-elevated/55"
             style={{ height: `${virtualizer.getTotalSize()}px` }}
           >
             {virtualItems.map((virtualRow) => {
