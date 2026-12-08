@@ -99,7 +99,21 @@ export type {
   TimelineRegion,
   TranscriptionBatch,
 } from './db/schema';
-export { retainableSessionStatuses, retainedSessionCount } from './db/retention';
+export {
+  retainableSessionStatuses,
+  retainedAudioMaxAgeMs,
+  retainedAudioMaxSessions,
+  retainedSessionCount,
+  selectSessionsForAudioPruning,
+} from './db/retention';
+export type { AudioPruneCandidate, SelectSessionsForAudioPruningOptions } from './db/retention';
+export {
+  buildFtsMatchQuery,
+  ensureHistorySearchIndex,
+  HISTORY_SEARCH_FTS_TABLE,
+  recoverLegacyPrunedSessions,
+} from './db/history-search';
+export type { SqliteExecutor } from './db/history-search';
 
 export { createRulePresetHash, defaultPolishRulePresets } from './polish/builtin-rules';
 export { shippedRulePresetBodyHashes } from './polish/rule-preset-history';

@@ -251,7 +251,8 @@ function ensureCurrentWritableSchema(sqlite: Database.Database) {
       transcription_model text,
       status text not null,
       selected_output_id text,
-      error_message text
+      error_message text,
+      audio_pruned_at integer
     );
 
     create table if not exists timeline_regions (
@@ -365,6 +366,9 @@ function ensureCurrentWritableSchema(sqlite: Database.Database) {
   }
   if (!columnExists(sqlite, 'recording_sessions', 'transcription_model')) {
     sqlite.exec('alter table recording_sessions add column transcription_model text');
+  }
+  if (!columnExists(sqlite, 'recording_sessions', 'audio_pruned_at')) {
+    sqlite.exec('alter table recording_sessions add column audio_pruned_at integer');
   }
   if (!columnExists(sqlite, 'polish_rule_presets', 'description')) {
     sqlite.exec("alter table polish_rule_presets add column description text not null default ''");
@@ -501,6 +505,7 @@ export async function createRecordingSessionStore(options: {
         status: 'recording' as const,
         selectedOutputId: null,
         errorMessage: null,
+        audioPrunedAt: null,
       };
 
       db.insert(recordingSessions).values(session).run();

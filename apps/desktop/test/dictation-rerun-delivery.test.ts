@@ -37,6 +37,7 @@ async function createSession(overrides: Partial<RecordingSession> = {}): Promise
     status: 'failed',
     selectedOutputId: null,
     errorMessage: '1 transcription batch failed or did not finish.',
+    audioPrunedAt: null,
     ...overrides,
   };
 }

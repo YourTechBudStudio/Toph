@@ -20,6 +20,7 @@ function recordWithErrors(): RetainedSessionRecord {
       selectedOutputId: 'output_123',
       errorMessage:
         "Raw transcript assembly failed unexpectedly. ENOENT: open '/Users/Jane Doe/.toph/recordings/session_123/raw.wav'.",
+      audioPrunedAt: null,
     },
     selectedOutput: {
       id: 'output_123',
