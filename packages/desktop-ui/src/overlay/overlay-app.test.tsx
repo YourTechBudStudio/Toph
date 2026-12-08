@@ -120,7 +120,7 @@ const baseState: AppState = {
     detail: 'Transcript copied to the clipboard and paste was attempted with ydotool.',
   },
   lastTranscript: 'hello',
-  recentSessions: [],
+  historyRevision: 0,
   dashboardStats: {
     rollingWindowDays: 28,
     words: 0,

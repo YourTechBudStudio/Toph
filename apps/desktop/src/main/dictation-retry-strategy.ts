@@ -29,12 +29,19 @@ function transcriptionSnapshotMatchesCurrentRouting(
 }
 
 export function resolveDictationRetryStrategy(input: {
-  session: Pick<RecordingSession, 'status' | 'transcriptionProviderId' | 'transcriptionModel'>;
+  session: Pick<
+    RecordingSession,
+    'status' | 'audioPrunedAt' | 'transcriptionProviderId' | 'transcriptionModel'
+  >;
   batches: Array<Pick<TranscriptionBatch, 'id' | 'status' | 'derivedAudioPath'>>;
   routing: TranscriptionRouting;
   batchAudioExists: (path: string) => boolean;
 }): DictationRetryStrategy {
-  if (input.session.status === 'removed' || input.session.status === 'cancelled') {
+  if (
+    input.session.status === 'removed' ||
+    input.session.status === 'cancelled' ||
+    input.session.audioPrunedAt !== null
+  ) {
     return { kind: 'not-retryable', reason: 'Session no longer has retained audio.' };
   }
 

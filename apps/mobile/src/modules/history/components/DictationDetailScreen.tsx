@@ -11,6 +11,11 @@ export function DictationDetailScreen({ id }: { id: string }) {
   const dictation = useDictation(id);
 
   if (dictation === undefined) {
+    // Read from the database when it is outside the loaded list; a moment at most.
+    return <Screen header={<BackBar />}>{null}</Screen>;
+  }
+
+  if (dictation === null) {
     return (
       <Screen header={<BackBar />}>
         <PageTitle

@@ -119,7 +119,7 @@ const baseState: AppState = {
     detail: 'No transcript has been pasted yet.',
   },
   lastTranscript: null,
-  recentSessions: [],
+  historyRevision: 0,
   dashboardStats: {
     rollingWindowDays: 28,
     words: 0,

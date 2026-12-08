@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
 export type RecordingSessionStatus =
   | 'recording'
@@ -15,33 +15,40 @@ export type RecordingSessionStatus =
 
 export type SessionOutputKind = 'raw_concat' | 'polished';
 
-export const recordingSessions = sqliteTable('recording_sessions', {
-  id: text('id').primaryKey(),
-  createdAt: integer('created_at').notNull(),
-  startedAt: integer('started_at').notNull(),
-  endedAt: integer('ended_at'),
-  durationMs: integer('duration_ms'),
-  rawAudioPath: text('raw_audio_path').notNull(),
-  transcriptionProviderId: text('transcription_provider_id'),
-  transcriptionModel: text('transcription_model'),
-  status: text('status', {
-    enum: [
-      'recording',
-      'recorded',
-      'segmenting',
-      'segmented',
-      'polishing',
-      'completed',
-      'failed',
-      'no_speech',
-      'recording_failed',
-      'cancelled',
-      'removed',
-    ],
-  }).notNull(),
-  selectedOutputId: text('selected_output_id'),
-  errorMessage: text('error_message'),
-});
+export const recordingSessions = sqliteTable(
+  'recording_sessions',
+  {
+    id: text('id').primaryKey(),
+    createdAt: integer('created_at').notNull(),
+    startedAt: integer('started_at').notNull(),
+    endedAt: integer('ended_at'),
+    durationMs: integer('duration_ms'),
+    rawAudioPath: text('raw_audio_path').notNull(),
+    transcriptionProviderId: text('transcription_provider_id'),
+    transcriptionModel: text('transcription_model'),
+    status: text('status', {
+      enum: [
+        'recording',
+        'recorded',
+        'segmenting',
+        'segmented',
+        'polishing',
+        'completed',
+        'failed',
+        'no_speech',
+        'recording_failed',
+        'cancelled',
+        'removed',
+      ],
+    }).notNull(),
+    selectedOutputId: text('selected_output_id'),
+    errorMessage: text('error_message'),
+    audioPrunedAt: integer('audio_pruned_at'),
+  },
+  (table) => [
+    index('recording_sessions_status_audio_pruned_at_idx').on(table.status, table.audioPrunedAt),
+  ],
+);
 
 export const timelineRegions = sqliteTable('timeline_regions', {
   id: text('id').primaryKey(),
@@ -79,18 +86,22 @@ export const batchTranscripts = sqliteTable('batch_transcripts', {
   createdAt: integer('created_at').notNull(),
 });
 
-export const sessionOutputs = sqliteTable('session_outputs', {
-  id: text('id').primaryKey(),
-  sessionId: text('session_id').notNull(),
-  kind: text('kind', { enum: ['raw_concat', 'polished'] }).notNull(),
-  text: text('text').notNull(),
-  sourceOutputId: text('source_output_id'),
-  provider: text('provider'),
-  model: text('model'),
-  rulePresetId: text('rule_preset_id'),
-  rulePresetHash: text('rule_preset_hash'),
-  createdAt: integer('created_at').notNull(),
-});
+export const sessionOutputs = sqliteTable(
+  'session_outputs',
+  {
+    id: text('id').primaryKey(),
+    sessionId: text('session_id').notNull(),
+    kind: text('kind', { enum: ['raw_concat', 'polished'] }).notNull(),
+    text: text('text').notNull(),
+    sourceOutputId: text('source_output_id'),
+    provider: text('provider'),
+    model: text('model'),
+    rulePresetId: text('rule_preset_id'),
+    rulePresetHash: text('rule_preset_hash'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [index('session_outputs_session_id_idx').on(table.sessionId)],
+);
 
 export const providerUsageEvents = sqliteTable('provider_usage_events', {
   id: text('id').primaryKey(),

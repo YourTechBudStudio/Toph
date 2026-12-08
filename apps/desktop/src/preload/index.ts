@@ -5,6 +5,8 @@ import type {
   AudioDevicePreference,
   DesktopApi,
   DictionaryEntryDraft,
+  HistoryPageRequest,
+  HistoryPageResponse,
   OverlaySize,
   PermissionRequirementId,
   PolishRulePresetDraft,
@@ -141,6 +143,8 @@ const api: DesktopApi = {
     ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.performPermissionAction, permissionId) as Promise<void>,
   refreshPermissions: () =>
     ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.refreshPermissions) as Promise<void>,
+  listHistory: (request?: HistoryPageRequest) =>
+    ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.listHistory, request) as Promise<HistoryPageResponse>,
   rerunSession: (sessionId: string) =>
     ipcRenderer.invoke(DESKTOP_IPC_CHANNELS.rerunSession, sessionId) as Promise<void>,
   deleteSession: (sessionId: string) =>

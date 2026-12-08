@@ -1,4 +1,5 @@
 import { Collapsible } from '@base-ui/react/collapsible';
+import { Tooltip } from '@base-ui/react/tooltip';
 import { AlertTriangle, Check, Copy, RefreshCcw, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -121,6 +122,12 @@ export function DictationCard({
         ? 'Needs rerun'
         : null;
 
+  const refreshDisabledReason = session.canRetry
+    ? null
+    : session.audioPrunedAt !== null
+      ? 'Audio was pruned after 7 days or 100 sessions'
+      : 'Audio file unavailable';
+
   return (
     <Collapsible.Root defaultOpen={false}>
       <article
@@ -158,7 +165,9 @@ export function DictationCard({
                 <p className="m-0 font-medium text-accent-red">Session {session.id}</p>
                 <p className="mt-1 mb-0">
                   {session.errorMessage ??
-                    'Toph kept the raw WAV, but the pipeline did not produce text.'}
+                    (session.audioPrunedAt !== null
+                      ? 'The pipeline did not produce text.'
+                      : 'Toph kept the raw WAV, but the pipeline did not produce text.')}
                 </p>
               </div>
             )}
@@ -223,19 +232,55 @@ export function DictationCard({
             </button>
           )}
 
-          <button
-            type="button"
-            className={actionButtonClass}
-            onClick={handleRerun}
-            title="Rerun workflow"
-            aria-label="Rerun workflow"
-            disabled={pendingAction !== null || !session.canRetry}
-          >
-            <RefreshCcw
-              size={15}
-              className={pendingAction === 'rerun' ? 'animate-spin' : undefined}
-            />
-          </button>
+          {refreshDisabledReason ? (
+            <Tooltip.Provider delay={150}>
+              <Tooltip.Root>
+                <Tooltip.Trigger
+                  render={
+                    <span
+                      className="inline-flex cursor-not-allowed"
+                      tabIndex={0}
+                      aria-label={refreshDisabledReason}
+                    />
+                  }
+                >
+                  <button
+                    type="button"
+                    className={`${actionButtonClass} pointer-events-none`}
+                    onClick={handleRerun}
+                    aria-label="Rerun workflow"
+                    disabled
+                  >
+                    <RefreshCcw size={15} />
+                  </button>
+                </Tooltip.Trigger>
+                <Tooltip.Portal>
+                  <Tooltip.Positioner side="bottom" sideOffset={6} className="z-50">
+                    <Tooltip.Popup
+                      role="tooltip"
+                      className="rounded-xl border border-white/10 bg-[#151826]/96 px-2.5 py-1.5 text-xs text-text-secondary shadow-lg backdrop-blur-md"
+                    >
+                      {refreshDisabledReason}
+                    </Tooltip.Popup>
+                  </Tooltip.Positioner>
+                </Tooltip.Portal>
+              </Tooltip.Root>
+            </Tooltip.Provider>
+          ) : (
+            <button
+              type="button"
+              className={actionButtonClass}
+              onClick={handleRerun}
+              title="Rerun workflow"
+              aria-label="Rerun workflow"
+              disabled={pendingAction !== null}
+            >
+              <RefreshCcw
+                size={15}
+                className={pendingAction === 'rerun' ? 'animate-spin' : undefined}
+              />
+            </button>
+          )}
 
           <button
             type="button"

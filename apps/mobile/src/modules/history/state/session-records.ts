@@ -1,16 +1,9 @@
-import { desc, eq, inArray, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
-import {
-  recordingSessions,
-  retainableSessionStatuses,
-  retainedSessionCount,
-  sessionOutputs,
-  type SessionOutputStore,
-} from '@toph/dictation-core';
+import { recordingSessions, sessionOutputs, type SessionOutputStore } from '@toph/dictation-core';
 
-import { appFile } from '../../../storage/app-files';
 import { openDatabase } from '../../../storage/database';
-import { reloadHistory } from './history';
+import { pruneAudio, reloadHistory } from './history';
 
 /**
  * History's writes, with desktop's store method names and `set` values. Each method is one
@@ -35,7 +28,7 @@ export interface SessionRecords extends Pick<
   markFailed(input: { sessionId: string; errorMessage: string }): Promise<void>;
   /** `cancelled`, `endedAt` (if unset), `selectedOutputId = null`, `errorMessage = null`, as desktop. */
   markCancelled(sessionId: string): Promise<void>;
-  /** Desktop's prune with core's retention constants, then reloads the history list. */
+  /** Prunes audio past core's retention (the rows stay), then reloads the history list. */
   pruneAndRefresh(): Promise<void>;
 }
 
@@ -118,25 +111,7 @@ export const sessionRecords: SessionRecords = {
 
   async pruneAndRefresh() {
     try {
-      const db = await openDatabase();
-      const retained = db
-        .select({ id: recordingSessions.id, rawAudioPath: recordingSessions.rawAudioPath })
-        .from(recordingSessions)
-        .where(inArray(recordingSessions.status, retainableSessionStatuses))
-        .orderBy(desc(recordingSessions.endedAt), desc(recordingSessions.createdAt))
-        .all();
-      // One at a time: a delete that throws stops here, and the rest are retried at the next run.
-      for (const session of retained.slice(retainedSessionCount)) {
-        // The audio goes first, as on desktop; the row and its outputs are kept as `removed`.
-        const directory = appFile(session.rawAudioPath).parentDirectory;
-        if (directory.exists) {
-          directory.delete();
-        }
-        db.update(recordingSessions)
-          .set({ status: 'removed' })
-          .where(eq(recordingSessions.id, session.id))
-          .run();
-      }
+      await pruneAudio();
     } finally {
       await reloadHistory();
     }

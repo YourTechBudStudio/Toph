@@ -4,23 +4,31 @@ import { mkdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import Database from 'better-sqlite3';
-import { and, asc, desc, eq, inArray, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 
-import { MAX_POLISH_RULE_PRESETS, type DashboardStats } from '@toph/desktop-contracts';
+import {
+  MAX_POLISH_RULE_PRESETS,
+  type DashboardStats,
+  type HistoryCursor,
+  type HistoryPageRequest,
+} from '@toph/desktop-contracts';
 import {
   batchTranscripts,
   batchSourceRanges,
   dictionaryEntries,
+  ensureHistorySearchIndex,
+  listHistoryPageIds,
   recordingSessions,
+  recoverLegacyPrunedSessions,
   polishRulePresets,
   providerUsageEvents,
+  selectSessionsForAudioPruning,
   sessionOutputs,
   timelineRegions,
   transcriptionBatches,
   retainableSessionStatuses,
-  retainedSessionCount,
   shouldUpgradeRulePresetBody,
   type BatchTranscript,
   type DictionaryEntry,
@@ -30,6 +38,9 @@ import {
   type ProviderUsageEvent,
   type RecordingSession,
   type SessionOutput,
+  type SqliteBindValue,
+  type SqliteExecutor,
+  type SqliteQueryExecutor,
   type TimelineRegionDraft,
   type TranscriptionBatch,
 } from '@toph/dictation-core';
@@ -120,7 +131,7 @@ export interface RecordingSessionStore {
     supersedesPolishChunkUsage?: boolean;
   }) => Promise<void>;
   selectSessionOutput: (options: { sessionId: string; outputId: string }) => Promise<void>;
-  listRecentRetainedSessions: (limit: number) => Promise<RetainedSessionRecord[]>;
+  listHistoryPage: (request?: HistoryPageRequest) => Promise<HistoryPageStoreResult>;
   getDashboardStats: (options: {
     now: number;
     rollingWindowDays: number;
@@ -170,7 +181,7 @@ export interface RecordingSessionStore {
     enabled: boolean;
     activeRulePresetId: string | null;
   } | null>;
-  pruneRetainedSessions: () => Promise<void>;
+  pruneRetainedSessions: (options?: { now?: number }) => Promise<void>;
   close: () => void;
 }
 
@@ -179,6 +190,12 @@ export interface RetainedSessionRecord {
   selectedOutput: SessionOutput | null;
   failedBatches: TranscriptionBatch[];
   rawAudioAvailable: boolean;
+}
+
+export interface HistoryPageStoreResult {
+  items: RetainedSessionRecord[];
+  nextCursor: HistoryCursor | null;
+  totalCount: number;
 }
 
 function createSessionId() {
@@ -201,6 +218,17 @@ function createSessionStoreDatabase(options: { databasePath: string; migrationsF
     migrate(db, { migrationsFolder: options.migrationsFolder });
   }
   ensureCurrentWritableSchema(sqlite);
+
+  const sqliteExecutor: SqliteExecutor = {
+    exec(sql) {
+      sqlite.exec(sql);
+    },
+    hasRow(sql) {
+      return sqlite.prepare(sql).get() !== undefined;
+    },
+  };
+  recoverLegacyPrunedSessions(sqliteExecutor);
+  ensureHistorySearchIndex(sqliteExecutor);
 
   return { sqlite, db };
 }
@@ -251,7 +279,8 @@ function ensureCurrentWritableSchema(sqlite: Database.Database) {
       transcription_model text,
       status text not null,
       selected_output_id text,
-      error_message text
+      error_message text,
+      audio_pruned_at integer
     );
 
     create table if not exists timeline_regions (
@@ -366,6 +395,9 @@ function ensureCurrentWritableSchema(sqlite: Database.Database) {
   if (!columnExists(sqlite, 'recording_sessions', 'transcription_model')) {
     sqlite.exec('alter table recording_sessions add column transcription_model text');
   }
+  if (!columnExists(sqlite, 'recording_sessions', 'audio_pruned_at')) {
+    sqlite.exec('alter table recording_sessions add column audio_pruned_at integer');
+  }
   if (!columnExists(sqlite, 'polish_rule_presets', 'description')) {
     sqlite.exec("alter table polish_rule_presets add column description text not null default ''");
   }
@@ -385,6 +417,10 @@ export async function createRecordingSessionStore(options: {
     databasePath: options.paths.databasePath,
     migrationsFolder: options.migrationsFolder,
   });
+  const historyQueryExecutor: SqliteQueryExecutor = {
+    all: <Row>(sql: string, params: readonly SqliteBindValue[]) =>
+      sqlite.prepare(sql).all(...params) as Row[],
+  };
 
   const listOrderedBatchTranscripts = (sessionId: string): OrderedBatchTranscript[] =>
     db
@@ -501,6 +537,7 @@ export async function createRecordingSessionStore(options: {
         status: 'recording' as const,
         selectedOutputId: null,
         errorMessage: null,
+        audioPrunedAt: null,
       };
 
       db.insert(recordingSessions).values(session).run();
@@ -889,37 +926,64 @@ export async function createRecordingSessionStore(options: {
       });
     },
 
-    async listRecentRetainedSessions(limit) {
-      const rows = db
+    async listHistoryPage(request = {}) {
+      const {
+        ids: sessionIds,
+        nextCursor,
+        totalCount,
+      } = listHistoryPageIds(historyQueryExecutor, request);
+      if (sessionIds.length === 0) {
+        return { items: [], nextCursor, totalCount };
+      }
+
+      const hydratedSessions = db
         .select({
           session: recordingSessions,
           selectedOutput: sessionOutputs,
         })
         .from(recordingSessions)
         .leftJoin(sessionOutputs, eq(recordingSessions.selectedOutputId, sessionOutputs.id))
-        .where(inArray(recordingSessions.status, retainableSessionStatuses))
-        .orderBy(desc(recordingSessions.createdAt))
+        .where(inArray(recordingSessions.id, sessionIds))
         .all();
+      const sessionById = new Map(hydratedSessions.map((row) => [row.session.id, row]));
 
-      return rows
-        .map((row) => ({
-          session: row.session,
-          selectedOutput: row.selectedOutput,
-          failedBatches: db
-            .select()
-            .from(transcriptionBatches)
-            .where(
-              and(
-                eq(transcriptionBatches.sessionId, row.session.id),
-                eq(transcriptionBatches.status, 'failed'),
-              ),
-            )
-            .orderBy(asc(transcriptionBatches.sequence))
-            .all(),
-          rawAudioAvailable: existsSync(row.session.rawAudioPath),
-        }))
-        .filter((row) => row.rawAudioAvailable)
-        .slice(0, limit);
+      const allFailedBatches = db
+        .select()
+        .from(transcriptionBatches)
+        .where(
+          and(
+            inArray(transcriptionBatches.sessionId, sessionIds),
+            eq(transcriptionBatches.status, 'failed'),
+          ),
+        )
+        .orderBy(asc(transcriptionBatches.sequence))
+        .all();
+      const failedBatchesBySessionId = new Map<string, TranscriptionBatch[]>();
+      for (const batch of allFailedBatches) {
+        const list = failedBatchesBySessionId.get(batch.sessionId);
+        if (list) {
+          list.push(batch);
+        } else {
+          failedBatchesBySessionId.set(batch.sessionId, [batch]);
+        }
+      }
+
+      const items: RetainedSessionRecord[] = [];
+      for (const sessionId of sessionIds) {
+        const hydrated = sessionById.get(sessionId);
+        if (!hydrated) {
+          continue;
+        }
+        items.push({
+          session: hydrated.session,
+          selectedOutput: hydrated.selectedOutput,
+          failedBatches: failedBatchesBySessionId.get(sessionId) ?? [],
+          rawAudioAvailable:
+            hydrated.session.audioPrunedAt === null && existsSync(hydrated.session.rawAudioPath),
+        });
+      }
+
+      return { items, nextCursor, totalCount };
     },
 
     async getDashboardStats({ now, rollingWindowDays, typingWpm }) {
@@ -1026,7 +1090,11 @@ export async function createRecordingSessionStore(options: {
       if (!row) {
         throw new Error(`Session ${sessionId} is not available.`);
       }
-      if (row.session.status === 'removed' || row.session.status === 'cancelled') {
+      if (
+        row.session.status === 'removed' ||
+        row.session.status === 'cancelled' ||
+        row.session.audioPrunedAt !== null
+      ) {
         throw new Error(`Session ${sessionId} no longer has retained audio.`);
       }
       if (!existsSync(row.session.rawAudioPath)) {
@@ -1360,15 +1428,20 @@ export async function createRecordingSessionStore(options: {
       };
     },
 
-    async pruneRetainedSessions() {
-      const terminalSessions = db
+    async pruneRetainedSessions(pruneOptions) {
+      const now = pruneOptions?.now ?? Date.now();
+      const unprunedSessions = db
         .select()
         .from(recordingSessions)
-        .where(inArray(recordingSessions.status, retainableSessionStatuses))
-        .orderBy(desc(recordingSessions.endedAt), desc(recordingSessions.createdAt))
+        .where(
+          and(
+            inArray(recordingSessions.status, retainableSessionStatuses),
+            isNull(recordingSessions.audioPrunedAt),
+          ),
+        )
         .all();
 
-      const sessionsToPrune = terminalSessions.slice(retainedSessionCount);
+      const sessionsToPrune = selectSessionsForAudioPruning(unprunedSessions, { now });
       if (sessionsToPrune.length === 0) {
         return;
       }
@@ -1377,7 +1450,7 @@ export async function createRecordingSessionStore(options: {
         sessionsToPrune.map(async (session) => {
           await rm(dirname(session.rawAudioPath), { recursive: true, force: true });
           db.update(recordingSessions)
-            .set({ status: 'removed' })
+            .set({ audioPrunedAt: now })
             .where(eq(recordingSessions.id, session.id))
             .run();
         }),

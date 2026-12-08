@@ -39,6 +39,7 @@ export const DESKTOP_IPC_CHANNELS = {
   deleteDictionaryEntry: 'toph:delete-dictionary-entry',
   performPermissionAction: 'toph:perform-permission-action',
   refreshPermissions: 'toph:refresh-permissions',
+  listHistory: 'toph:list-history',
   rerunSession: 'toph:rerun-session',
   deleteSession: 'toph:delete-session',
   checkForUpdates: 'toph:check-for-updates',
@@ -520,10 +521,30 @@ export interface DictationSessionRecord {
   createdAt: number;
   errorMessage: string | null;
   errorReport: string | null;
+  audioPrunedAt: number | null;
   canRetry: boolean;
   selectedOutput: DictationSessionOutputRecord | null;
   pasteStatus: PasteAttemptStatus;
   pasteDetail: string;
+}
+
+export const MAX_HISTORY_PAGE_LIMIT = 500;
+
+export interface HistoryCursor {
+  sortTimestamp: number;
+  id: string;
+}
+
+export interface HistoryPageRequest {
+  limit?: number;
+  cursor?: HistoryCursor | null;
+  query?: string;
+}
+
+export interface HistoryPageResponse {
+  items: DictationSessionRecord[];
+  nextCursor: HistoryCursor | null;
+  totalCount: number;
 }
 
 export interface PolishRulePresetSummary {
@@ -799,7 +820,7 @@ export interface AppState {
   pasteSupport: PasteSupport;
   lastPasteAttempt: PasteAttempt;
   lastTranscript: string | null;
-  recentSessions: DictationSessionRecord[];
+  historyRevision: number;
   dashboardStats: DashboardStats;
   updatedAt: number;
 }
@@ -855,6 +876,7 @@ export interface DesktopApi {
   deleteDictionaryEntry: (id: string) => Promise<void>;
   performPermissionAction: (permissionId: PermissionRequirementId) => Promise<void>;
   refreshPermissions: () => Promise<void>;
+  listHistory: (request?: HistoryPageRequest) => Promise<HistoryPageResponse>;
   rerunSession: (sessionId: string) => Promise<void>;
   deleteSession: (sessionId: string) => Promise<void>;
   checkForUpdates: () => Promise<void>;

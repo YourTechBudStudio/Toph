@@ -13,7 +13,7 @@ import {
 
 import { AppBackdrop } from '../components/app-backdrop';
 import { Button } from '../components/button';
-import { DictationCard } from '../components/dictation-card';
+import { DictationHistoryList } from '../components/history/dictation-history-list';
 import { MainWindowChrome } from '../components/main-window-chrome';
 import { ModalShell } from '../components/modal';
 import { useDesktopState } from '../hooks/use-desktop-state';
@@ -138,6 +138,7 @@ function HomeScreen({
 }) {
   const systemStatus = deriveSystemStatus(state);
   const dashboardStats = state.dashboardStats;
+  const scrollContainerRef = useRef<HTMLElement | null>(null);
   const [showLinuxUpdateSteps, setShowLinuxUpdateSteps] = useState(
     state.app.update.kind === 'linux_fallback',
   );
@@ -156,6 +157,7 @@ function HomeScreen({
 
   return (
     <main
+      ref={scrollContainerRef}
       className={`relative h-screen overflow-y-auto bg-canvas px-10 pt-12 pb-10 max-[980px]:px-6 max-[980px]:pb-6 ${hiddenScrollbarClass}`}
     >
       <AppBackdrop variant="home" />
@@ -233,23 +235,12 @@ function HomeScreen({
           />
         </div>
 
-        <section>
-          <h2 className="m-0 mb-4 font-display text-lg tracking-[-0.02em] text-text-secondary">
-            Recent
-          </h2>
-
-          {state.recentSessions.length > 0 ? (
-            <div className="flex flex-col overflow-hidden rounded-3xl border border-white/6 bg-canvas-elevated/55 divide-y divide-white/6">
-              {state.recentSessions.map((session) => (
-                <DictationCard
-                  key={session.id}
-                  session={session}
-                  rulePresets={state.polish.rulePresets}
-                  client={client}
-                />
-              ))}
-            </div>
-          ) : (
+        <DictationHistoryList
+          client={client}
+          historyRevision={state.historyRevision}
+          rulePresets={state.polish.rulePresets}
+          scrollContainerRef={scrollContainerRef}
+          emptyState={
             <div className="grid gap-1.5 rounded-2xl border border-dashed border-white/10 bg-white/2 p-6 text-center">
               <p className="m-0 font-display text-base text-text-primary">Nothing here yet.</p>
               <span className="text-sm text-text-secondary">
@@ -262,11 +253,11 @@ function HomeScreen({
                 and say something brilliant. Or mediocre. I don't judge.
               </span>
             </div>
-          )}
-        </section>
+          }
+        />
 
         <footer className="mt-8 flex items-center justify-between gap-4 text-xs text-text-tertiary">
-          <span>Audio retained for last 10 items</span>
+          <span>Audio retained for up to 100 items or 7 days</span>
           <span className="inline-flex items-center gap-1.5">
             <span>
               {state.phase === 'listening'

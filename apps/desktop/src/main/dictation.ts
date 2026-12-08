@@ -668,7 +668,7 @@ export function createDictationController(options: {
       if (!session) {
         throw new Error(`Session ${requestedSessionId} is not available.`);
       }
-      if (!existsSync(session.rawAudioPath)) {
+      if (session.audioPrunedAt !== null || !existsSync(session.rawAudioPath)) {
         throw new Error(`Session ${requestedSessionId} no longer has retained audio.`);
       }
       retryableSession = true;

@@ -50,6 +50,7 @@ export function createDesktopApiStub(overrides: Partial<DesktopApi> = {}): Deskt
     deleteDictionaryEntry: async () => {},
     performPermissionAction: async () => {},
     refreshPermissions: async () => {},
+    listHistory: async () => ({ items: [], nextCursor: null, totalCount: 0 }),
     rerunSession: async () => {},
     deleteSession: async () => {},
     checkForUpdates: async () => {},
