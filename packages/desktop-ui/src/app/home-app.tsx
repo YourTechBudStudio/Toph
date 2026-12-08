@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from 'react';
 import {
   formatShortcutChordKeys,
   normalizeShortcutModifiers,
-  type AppUpdateState,
   type AppState,
   type DesktopApi,
   type LinuxUpdateInstructions,
@@ -14,6 +13,9 @@ import {
 import { AppBackdrop } from '../components/app-backdrop';
 import { Button } from '../components/button';
 import { DictationHistoryList } from '../components/history/dictation-history-list';
+import { HomeStatusBar } from '../components/home/home-status-bar';
+import { UpdateFloatingPill } from '../components/home/update-floating-pill';
+import { useUpdatePillVisibility } from '../components/home/use-update-pill-visibility';
 import { MainWindowChrome } from '../components/main-window-chrome';
 import { ModalShell } from '../components/modal';
 import { useDesktopState } from '../hooks/use-desktop-state';
@@ -130,10 +132,18 @@ function ShortcutKeyChips({
 function HomeScreen({
   state,
   client,
+  isUpdatePillOpen,
+  onDismissUpdatePill,
+  onToggleUpdatePill,
+  onClearUpdatePillDismissal,
   onNavigateSettings,
 }: {
   state: AppState;
   client: DesktopApi;
+  isUpdatePillOpen: boolean;
+  onDismissUpdatePill: () => void;
+  onToggleUpdatePill: () => void;
+  onClearUpdatePillDismissal: () => void;
   onNavigateSettings: () => void;
 }) {
   const systemStatus = deriveSystemStatus(state);
@@ -156,138 +166,130 @@ function HomeScreen({
   };
 
   return (
-    <main
-      ref={scrollContainerRef}
-      className={`relative h-screen overflow-y-auto bg-canvas px-10 pt-12 pb-10 max-[980px]:px-6 max-[980px]:pb-6 ${hiddenScrollbarClass}`}
-    >
+    <div className="relative flex h-screen flex-col overflow-hidden bg-canvas">
       <AppBackdrop variant="home" />
 
-      <section className="relative mx-auto max-w-180">
-        <header className="mb-8 flex items-start justify-between gap-4">
-          <div>
-            <h1 className="m-0 font-display text-[2.4rem] tracking-[-0.04em]">Toph</h1>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-end gap-3">
-            <HeaderShortcutHint
-              chord={state.shortcut.chord}
-              platform={state.environment.platform}
-              action="dictate"
-            />
-            <HeaderDivider />
-            <HeaderShortcutHint
-              chord={state.ruleSwitcherShortcut.chord}
-              platform={state.environment.platform}
-              action="rules"
-            />
-            <HeaderDivider />
-            <span
-              className={`inline-flex items-center gap-2 rounded-full border border-white/8 bg-white/5 px-3.5 py-2 text-sm ${systemStatus.tone}`}
-            >
-              <span
-                className={`size-2 rounded-full ${systemStatus.tone === 'text-accent-green' ? 'bg-accent-green' : 'bg-accent-amber'}`}
-              />
-              {systemStatus.label}
-            </span>
-
-            <button
-              type="button"
-              className="inline-flex size-10 cursor-pointer items-center justify-center rounded-full border border-white/8 bg-white/4 text-text-tertiary transition-all duration-200 ease-out hover:-translate-y-px hover:bg-white/8 hover:text-text-primary"
-              onClick={onNavigateSettings}
-              aria-label="Settings"
-            >
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 18 18"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M9 11.25a2.25 2.25 0 1 0 0-4.5 2.25 2.25 0 0 0 0 4.5Z" />
-                <path d="M14.55 11.25a1.24 1.24 0 0 0 .25 1.37l.05.04a1.5 1.5 0 1 1-2.12 2.12l-.05-.04a1.24 1.24 0 0 0-1.37-.25 1.24 1.24 0 0 0-.75 1.14v.12a1.5 1.5 0 1 1-3 0v-.07a1.24 1.24 0 0 0-.82-1.14 1.24 1.24 0 0 0-1.37.25l-.04.05a1.5 1.5 0 1 1-2.12-2.12l.04-.05a1.24 1.24 0 0 0 .25-1.37 1.24 1.24 0 0 0-1.14-.75h-.12a1.5 1.5 0 1 1 0-3h.07a1.24 1.24 0 0 0 1.14-.82 1.24 1.24 0 0 0-.25-1.37l-.05-.04A1.5 1.5 0 1 1 5.28 3.2l.05.04a1.24 1.24 0 0 0 1.37.25h.06a1.24 1.24 0 0 0 .75-1.14v-.12a1.5 1.5 0 0 1 3 0v.07a1.24 1.24 0 0 0 .75 1.14 1.24 1.24 0 0 0 1.37-.25l.04-.05a1.5 1.5 0 1 1 2.12 2.12l-.04.05a1.24 1.24 0 0 0-.25 1.37v.06a1.24 1.24 0 0 0 1.14.75h.12a1.5 1.5 0 0 1 0 3h-.07a1.24 1.24 0 0 0-1.14.75Z" />
-              </svg>
-            </button>
-          </div>
-        </header>
-
-        <div className="mb-3 flex items-end justify-between gap-4">
-          <h2 className="m-0 font-display text-lg tracking-[-0.02em] text-text-secondary">
-            Your last 28 days. Tiny wins, conveniently quantified.
-          </h2>
-        </div>
-
-        <div className="mb-8 grid grid-cols-4 gap-3 max-[640px]:grid-cols-2">
-          <StatCard
-            label={`${dashboardStats.rollingWindowDays} days`}
-            value={formatWordCount(dashboardStats.words)}
-          />
-          <StatCard label="pace" value={formatSpokenWpm(dashboardStats.averageSpokenWpm)} />
-          <StatCard label="time saved" value={formatDuration(dashboardStats.timeSavedMinutes)} />
-          <StatCard
-            label="usage cost"
-            value={formatUsageCost(
-              dashboardStats.meteredSpendUsdMicros,
-              dashboardStats.costEstimateIncomplete,
-            )}
-          />
-        </div>
-
-        <DictationHistoryList
-          client={client}
-          historyRevision={state.historyRevision}
-          rulePresets={state.polish.rulePresets}
-          scrollContainerRef={scrollContainerRef}
-          emptyState={
-            <div className="grid gap-1.5 rounded-2xl border border-dashed border-white/10 bg-white/2 p-6 text-center">
-              <p className="m-0 font-display text-base text-text-primary">Nothing here yet.</p>
-              <span className="text-sm text-text-secondary">
-                Press{' '}
-                <ShortcutKeyChips
-                  chord={state.shortcut.chord}
-                  platform={state.environment.platform}
-                  compact
-                />{' '}
-                and say something brilliant. Or mediocre. I don't judge.
-              </span>
+      <main
+        ref={scrollContainerRef}
+        className={`relative min-h-0 flex-1 overflow-y-auto px-10 pt-12 max-[980px]:px-6 ${isUpdatePillOpen ? 'pb-20 max-[980px]:pb-20' : 'pb-10 max-[980px]:pb-6'} ${hiddenScrollbarClass}`}
+      >
+        <section className="relative mx-auto max-w-180">
+          <header className="mb-8 flex items-start justify-between gap-4">
+            <div>
+              <h1 className="m-0 font-display text-[2.4rem] tracking-[-0.04em]">Toph</h1>
             </div>
-          }
-        />
 
-        <footer className="mt-8 flex items-center justify-between gap-4 text-xs text-text-tertiary">
-          <span>Audio retained for up to 100 items or 7 days</span>
-          <span className="inline-flex items-center gap-1.5">
-            <span>
-              {state.phase === 'listening'
-                ? 'Listening...'
-                : state.phase === 'transcribing'
-                  ? 'Transcribing...'
-                  : state.phase === 'polishing'
-                    ? 'Polishing...'
-                    : state.phase === 'copied'
-                      ? 'Transcription copied'
-                      : state.phase === 'no_speech'
-                        ? 'No speech detected'
-                        : state.phase === 'cancelled'
-                          ? 'Cancelled'
-                          : state.phase === 'failed'
-                            ? 'Recording failed'
-                            : 'Ready'}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="text-text-secondary">v{state.app.version}</span>
-            <UpdateActionButton
-              update={state.app.update}
-              onCheck={() => runUpdateAction(client.checkForUpdates)}
-              onDownload={() => runUpdateAction(client.downloadUpdate)}
-              onRestart={() => runUpdateAction(client.restartToUpdate)}
-              onOpenLinuxSteps={() => setShowLinuxUpdateSteps(true)}
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              <HeaderShortcutHint
+                chord={state.shortcut.chord}
+                platform={state.environment.platform}
+                action="dictate"
+              />
+              <HeaderDivider />
+              <HeaderShortcutHint
+                chord={state.ruleSwitcherShortcut.chord}
+                platform={state.environment.platform}
+                action="rules"
+              />
+              <HeaderDivider />
+              <span
+                className={`inline-flex items-center gap-2 rounded-full border border-white/8 bg-white/5 px-3.5 py-2 text-sm ${systemStatus.tone}`}
+              >
+                <span
+                  className={`size-2 rounded-full ${systemStatus.tone === 'text-accent-green' ? 'bg-accent-green' : 'bg-accent-amber'}`}
+                />
+                {systemStatus.label}
+              </span>
+
+              <button
+                type="button"
+                className="inline-flex size-10 cursor-pointer items-center justify-center rounded-full border border-white/8 bg-white/4 text-text-tertiary transition-all duration-200 ease-out hover:-translate-y-px hover:bg-white/8 hover:text-text-primary"
+                onClick={onNavigateSettings}
+                aria-label="Settings"
+              >
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 18 18"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M9 11.25a2.25 2.25 0 1 0 0-4.5 2.25 2.25 0 0 0 0 4.5Z" />
+                  <path d="M14.55 11.25a1.24 1.24 0 0 0 .25 1.37l.05.04a1.5 1.5 0 1 1-2.12 2.12l-.05-.04a1.24 1.24 0 0 0-1.37-.25 1.24 1.24 0 0 0-.75 1.14v.12a1.5 1.5 0 1 1-3 0v-.07a1.24 1.24 0 0 0-.82-1.14 1.24 1.24 0 0 0-1.37.25l-.04.05a1.5 1.5 0 1 1-2.12-2.12l.04-.05a1.24 1.24 0 0 0 .25-1.37 1.24 1.24 0 0 0-1.14-.75h-.12a1.5 1.5 0 1 1 0-3h.07a1.24 1.24 0 0 0 1.14-.82 1.24 1.24 0 0 0-.25-1.37l-.05-.04A1.5 1.5 0 1 1 5.28 3.2l.05.04a1.24 1.24 0 0 0 1.37.25h.06a1.24 1.24 0 0 0 .75-1.14v-.12a1.5 1.5 0 0 1 3 0v.07a1.24 1.24 0 0 0 .75 1.14 1.24 1.24 0 0 0 1.37-.25l.04-.05a1.5 1.5 0 1 1 2.12 2.12l-.04.05a1.24 1.24 0 0 0-.25 1.37v.06a1.24 1.24 0 0 0 1.14.75h.12a1.5 1.5 0 0 1 0 3h-.07a1.24 1.24 0 0 0-1.14.75Z" />
+                </svg>
+              </button>
+            </div>
+          </header>
+
+          <div className="mb-3 flex items-end justify-between gap-4">
+            <h2 className="m-0 font-display text-lg tracking-[-0.02em] text-text-secondary">
+              Your last 28 days. Tiny wins, conveniently quantified.
+            </h2>
+          </div>
+
+          <div className="mb-8 grid grid-cols-4 gap-3 max-[640px]:grid-cols-2">
+            <StatCard
+              label={`${dashboardStats.rollingWindowDays} days`}
+              value={formatWordCount(dashboardStats.words)}
             />
-          </span>
-        </footer>
-      </section>
+            <StatCard label="pace" value={formatSpokenWpm(dashboardStats.averageSpokenWpm)} />
+            <StatCard label="time saved" value={formatDuration(dashboardStats.timeSavedMinutes)} />
+            <StatCard
+              label="usage cost"
+              value={formatUsageCost(
+                dashboardStats.meteredSpendUsdMicros,
+                dashboardStats.costEstimateIncomplete,
+              )}
+            />
+          </div>
+
+          <DictationHistoryList
+            client={client}
+            historyRevision={state.historyRevision}
+            rulePresets={state.polish.rulePresets}
+            scrollContainerRef={scrollContainerRef}
+            emptyState={
+              <div className="grid gap-1.5 rounded-2xl border border-dashed border-white/10 bg-white/2 p-6 text-center">
+                <p className="m-0 font-display text-base text-text-primary">Nothing here yet.</p>
+                <span className="text-sm text-text-secondary">
+                  Press{' '}
+                  <ShortcutKeyChips
+                    chord={state.shortcut.chord}
+                    platform={state.environment.platform}
+                    compact
+                  />{' '}
+                  and say something brilliant. Or mediocre. I don't judge.
+                </span>
+              </div>
+            }
+          />
+        </section>
+      </main>
+
+      {isUpdatePillOpen && (
+        <UpdateFloatingPill
+          update={state.app.update}
+          onDownload={() => runUpdateAction(client.downloadUpdate)}
+          onRestart={() => runUpdateAction(client.restartToUpdate)}
+          onOpenLinuxSteps={() => setShowLinuxUpdateSteps(true)}
+          onDismiss={onDismissUpdatePill}
+        />
+      )}
+
+      <HomeStatusBar
+        phase={state.phase}
+        version={state.app.version}
+        update={state.app.update}
+        pillOpen={isUpdatePillOpen}
+        onCheckForUpdates={() => {
+          onClearUpdatePillDismissal();
+          runUpdateAction(client.checkForUpdates);
+        }}
+        onToggleUpdatePill={onToggleUpdatePill}
+      />
 
       {state.app.update.kind === 'linux_fallback' && showLinuxUpdateSteps && (
         <LinuxUpdateStepsModal
@@ -299,99 +301,7 @@ function HomeScreen({
           onOpenReadme={() => runUpdateAction(client.openUpdateReadme)}
         />
       )}
-    </main>
-  );
-}
-
-function formatUpdatePercent(percent: number): string {
-  return `${Math.round(percent)}%`;
-}
-
-function UpdateActionButton({
-  update,
-  onCheck,
-  onDownload,
-  onRestart,
-  onOpenLinuxSteps,
-}: {
-  update: AppUpdateState;
-  onCheck: () => void;
-  onDownload: () => void;
-  onRestart: () => void;
-  onOpenLinuxSteps: () => void;
-}) {
-  const baseClass =
-    'inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-[transform,border-color,background-color,color,opacity] duration-200 ease-out hover:-translate-y-px disabled:cursor-default disabled:opacity-70 disabled:hover:translate-y-0';
-  const ghostClass =
-    'border-white/8 bg-white/3 text-text-secondary hover:bg-white/7 hover:text-text-primary';
-  const blueClass =
-    'border-accent-blue/30 bg-accent-blue/10 text-accent-blue hover:bg-accent-blue/16';
-  const greenClass =
-    'border-accent-green/30 bg-accent-green/10 text-accent-green hover:bg-accent-green/16';
-  const amberClass =
-    'border-accent-amber/30 bg-accent-amber/10 text-accent-amber hover:bg-accent-amber/16';
-  const redClass = 'border-accent-red/30 bg-accent-red/10 text-accent-red';
-
-  if (update.kind === 'checking') {
-    return (
-      <button type="button" className={`${baseClass} ${ghostClass}`} disabled>
-        Checking…
-      </button>
-    );
-  }
-
-  if (update.kind === 'up_to_date') {
-    return (
-      <button type="button" className={`${baseClass} ${greenClass}`} disabled>
-        Toph is up to date
-      </button>
-    );
-  }
-
-  if (update.kind === 'available') {
-    return (
-      <button type="button" className={`${baseClass} ${blueClass}`} onClick={onDownload}>
-        Download v{update.version}
-      </button>
-    );
-  }
-
-  if (update.kind === 'downloading') {
-    return (
-      <button type="button" className={`${baseClass} ${blueClass}`} disabled>
-        Downloading {formatUpdatePercent(update.percent)}
-      </button>
-    );
-  }
-
-  if (update.kind === 'ready_to_restart') {
-    return (
-      <button type="button" className={`${baseClass} ${greenClass}`} onClick={onRestart}>
-        Restart to update
-      </button>
-    );
-  }
-
-  if (update.kind === 'linux_fallback') {
-    return (
-      <button type="button" className={`${baseClass} ${amberClass}`} onClick={onOpenLinuxSteps}>
-        Open Linux update steps
-      </button>
-    );
-  }
-
-  if (update.kind === 'failed') {
-    return (
-      <button type="button" className={`${baseClass} ${redClass}`} disabled>
-        {update.message}
-      </button>
-    );
-  }
-
-  return (
-    <button type="button" className={`${baseClass} ${ghostClass}`} onClick={onCheck}>
-      Check for updates
-    </button>
+    </div>
   );
 }
 
@@ -531,6 +441,7 @@ export function HomeApp({ client }: { client: DesktopApi }) {
   const setupComplete = state
     ? state.providers.ready && state.permissions.ready && hasActiveWritingPreset(state)
     : false;
+  const updatePill = useUpdatePillVisibility(state?.app.update ?? null);
 
   useEffect(() => {
     if (!setupComplete) {
@@ -616,7 +527,15 @@ export function HomeApp({ client }: { client: DesktopApi }) {
 
   return (
     <MainWindowChrome platform={client.platform} client={client}>
-      <HomeScreen state={state} client={client} onNavigateSettings={() => setView('settings')} />
+      <HomeScreen
+        state={state}
+        client={client}
+        isUpdatePillOpen={updatePill.isOpen}
+        onDismissUpdatePill={updatePill.dismiss}
+        onToggleUpdatePill={updatePill.toggle}
+        onClearUpdatePillDismissal={updatePill.clearDismissal}
+        onNavigateSettings={() => setView('settings')}
+      />
     </MainWindowChrome>
   );
 }

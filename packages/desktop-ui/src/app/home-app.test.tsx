@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { vi } from 'vitest';
 
 import type { AppState, DesktopApi, ProviderConnection } from '@toph/desktop-contracts';
@@ -327,17 +327,18 @@ describe('HomeApp', () => {
     expect(screen.queryByText('v0.0.2')).toBeNull();
   });
 
-  it('checks for updates from the home footer', async () => {
+  it('checks for updates from the home status bar', async () => {
     const checkForUpdates = vi.fn<DesktopApi['checkForUpdates']>(async () => {});
     render(<HomeApp client={createClient(baseState, { checkForUpdates })} />);
 
     await screen.findByRole('heading', { name: 'Toph' });
-    fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }));
+    const statusBar = screen.getByRole('contentinfo');
+    fireEvent.click(within(statusBar).getByRole('button', { name: 'Check for updates' }));
 
     await waitFor(() => expect(checkForUpdates).toHaveBeenCalledTimes(1));
   });
 
-  it('downloads an available update from the home footer', async () => {
+  it('downloads an available update from the floating pill', async () => {
     const downloadUpdate = vi.fn<DesktopApi['downloadUpdate']>(async () => {});
     render(
       <HomeApp
@@ -355,12 +356,13 @@ describe('HomeApp', () => {
     );
 
     await screen.findByRole('heading', { name: 'Toph' });
-    fireEvent.click(screen.getByRole('button', { name: 'Download v0.0.4' }));
+    const pill = screen.getByRole('region', { name: 'App update' });
+    fireEvent.click(within(pill).getByRole('button', { name: 'Download v0.0.4' }));
 
     await waitFor(() => expect(downloadUpdate).toHaveBeenCalledTimes(1));
   });
 
-  it('shows downloading and restart update footer states', async () => {
+  it('shows downloading and restart update states in the floating pill', async () => {
     const restartToUpdate = vi.fn<DesktopApi['restartToUpdate']>(async () => {});
     const { rerender } = render(
       <HomeApp
@@ -375,8 +377,10 @@ describe('HomeApp', () => {
     );
 
     await screen.findByRole('heading', { name: 'Toph' });
+    const downloadingPill = screen.getByRole('region', { name: 'App update' });
     expect(
-      screen.getByRole<HTMLButtonElement>('button', { name: 'Downloading 58%' }).disabled,
+      within(downloadingPill).getByRole<HTMLButtonElement>('button', { name: 'Downloading 58%' })
+        .disabled,
     ).toBe(true);
 
     rerender(
@@ -394,8 +398,133 @@ describe('HomeApp', () => {
       />,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Restart to update' }));
+    const readyPill = await screen.findByRole('region', { name: 'App update' });
+    fireEvent.click(within(readyPill).getByRole('button', { name: 'Restart to update' }));
     await waitFor(() => expect(restartToUpdate).toHaveBeenCalledTimes(1));
+  });
+
+  it('dismisses the floating pill into the status bar, preserves dismissal across settings, and reopens on click or milestone change', async () => {
+    const restartToUpdate = vi.fn<DesktopApi['restartToUpdate']>(async () => {});
+    const { rerender } = render(
+      <HomeApp
+        client={createClient({
+          ...baseState,
+          app: {
+            ...baseState.app,
+            update: { kind: 'downloading', version: '0.0.4', percent: 40 },
+          },
+        })}
+      />,
+    );
+
+    await screen.findByRole('heading', { name: 'Toph' });
+    const pill = screen.getByRole('region', { name: 'App update' });
+    fireEvent.click(within(pill).getByRole('button', { name: 'Minimize update banner' }));
+
+    expect(screen.queryByRole('region', { name: 'App update' })).toBeNull();
+    const statusBar = screen.getByRole('contentinfo');
+    expect(within(statusBar).getByRole('button', { name: 'Downloading 40%' })).toBeTruthy();
+
+    // Navigating to Settings and back preserves dismissal for the same update state.
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await screen.findByRole('heading', { name: 'Settings' });
+    fireEvent.click(within(screen.getByRole('banner')).getByRole('button'));
+    await screen.findByRole('heading', { name: 'Toph' });
+    expect(screen.queryByRole('region', { name: 'App update' })).toBeNull();
+
+    // Clicking the status bar indicator re-opens the floating pill.
+    fireEvent.click(
+      within(screen.getByRole('contentinfo')).getByRole('button', { name: 'Downloading 40%' }),
+    );
+    expect(screen.getByRole('region', { name: 'App update' })).toBeTruthy();
+
+    // Dismiss again while downloading, then advance to ready_to_restart -> auto-reopens.
+    fireEvent.click(
+      within(screen.getByRole('region', { name: 'App update' })).getByRole('button', {
+        name: 'Minimize update banner',
+      }),
+    );
+    expect(screen.queryByRole('region', { name: 'App update' })).toBeNull();
+
+    rerender(
+      <HomeApp
+        client={createClient(
+          {
+            ...baseState,
+            app: {
+              ...baseState.app,
+              update: { kind: 'ready_to_restart', version: '0.0.4' },
+            },
+          },
+          { restartToUpdate },
+        )}
+      />,
+    );
+
+    await screen.findByRole('region', { name: 'App update' });
+    // Clicking the status bar "Restart to update" toggles the pill instead of triggering restart.
+    fireEvent.click(
+      within(screen.getByRole('contentinfo')).getByRole('button', { name: 'Restart to update' }),
+    );
+    expect(restartToUpdate).not.toHaveBeenCalled();
+    expect(screen.queryByRole('region', { name: 'App update' })).toBeNull();
+
+    // Re-open from status bar and verify the restart CTA is back in the pill.
+    fireEvent.click(
+      within(screen.getByRole('contentinfo')).getByRole('button', { name: 'Restart to update' }),
+    );
+    const reopenedPill = screen.getByRole('region', { name: 'App update' });
+    expect(within(reopenedPill).getByRole('button', { name: 'Restart to update' })).toBeTruthy();
+  });
+
+  it('keeps the pill dismissed across scheduled download retries for the same version until ready to restart', async () => {
+    const withUpdate = (update: AppState['app']['update']) =>
+      createClient({
+        ...baseState,
+        app: {
+          ...baseState.app,
+          update,
+        },
+      });
+
+    const { rerender } = render(
+      <HomeApp client={withUpdate({ kind: 'available', version: '0.0.4', releaseDate: null })} />,
+    );
+
+    await screen.findByRole('heading', { name: 'Toph' });
+    const pill = screen.getByRole('region', { name: 'App update' });
+    fireEvent.click(within(pill).getByRole('button', { name: 'Minimize update banner' }));
+    expect(screen.queryByRole('region', { name: 'App update' })).toBeNull();
+    expect(
+      within(screen.getByRole('contentinfo')).getByRole('button', { name: 'v0.0.4 available' }),
+    ).toBeTruthy();
+
+    // Scheduled retry cycle: checking -> available -> downloading -> failed back to available.
+    rerender(
+      <HomeApp
+        client={withUpdate({ kind: 'checking', trigger: 'scheduled', lastCheckedAt: null })}
+      />,
+    );
+    expect(screen.queryByRole('region', { name: 'App update' })).toBeNull();
+
+    rerender(
+      <HomeApp client={withUpdate({ kind: 'available', version: '0.0.4', releaseDate: null })} />,
+    );
+    expect(screen.queryByRole('region', { name: 'App update' })).toBeNull();
+
+    rerender(
+      <HomeApp client={withUpdate({ kind: 'downloading', version: '0.0.4', percent: 25 })} />,
+    );
+    expect(screen.queryByRole('region', { name: 'App update' })).toBeNull();
+
+    rerender(
+      <HomeApp client={withUpdate({ kind: 'available', version: '0.0.4', releaseDate: null })} />,
+    );
+    expect(screen.queryByRole('region', { name: 'App update' })).toBeNull();
+
+    // Advancing to ready_to_restart is a new actionable milestone and re-opens the pill.
+    rerender(<HomeApp client={withUpdate({ kind: 'ready_to_restart', version: '0.0.4' })} />);
+    expect(await screen.findByRole('region', { name: 'App update' })).toBeTruthy();
   });
 
   it('shows Linux fallback update steps', async () => {
