@@ -9,7 +9,6 @@ import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 
 import {
-  MAX_HISTORY_PAGE_LIMIT,
   MAX_POLISH_RULE_PRESETS,
   type DashboardStats,
   type HistoryCursor,
@@ -18,10 +17,9 @@ import {
 import {
   batchTranscripts,
   batchSourceRanges,
-  buildFtsMatchQuery,
   dictionaryEntries,
   ensureHistorySearchIndex,
-  HISTORY_SEARCH_FTS_TABLE,
+  listHistoryPageIds,
   recordingSessions,
   recoverLegacyPrunedSessions,
   polishRulePresets,
@@ -40,7 +38,9 @@ import {
   type ProviderUsageEvent,
   type RecordingSession,
   type SessionOutput,
+  type SqliteBindValue,
   type SqliteExecutor,
+  type SqliteQueryExecutor,
   type TimelineRegionDraft,
   type TranscriptionBatch,
 } from '@toph/dictation-core';
@@ -417,6 +417,10 @@ export async function createRecordingSessionStore(options: {
     databasePath: options.paths.databasePath,
     migrationsFolder: options.migrationsFolder,
   });
+  const historyQueryExecutor: SqliteQueryExecutor = {
+    all: <Row>(sql: string, params: readonly SqliteBindValue[]) =>
+      sqlite.prepare(sql).all(...params) as Row[],
+  };
 
   const listOrderedBatchTranscripts = (sessionId: string): OrderedBatchTranscript[] =>
     db
@@ -923,65 +927,15 @@ export async function createRecordingSessionStore(options: {
     },
 
     async listHistoryPage(request = {}) {
-      const limit = Math.max(1, Math.min(MAX_HISTORY_PAGE_LIMIT, Math.trunc(request.limit ?? 25)));
-      const trimmedQuery = request.query?.trim() ?? '';
-      const ftsMatchQuery = trimmedQuery.length > 0 ? buildFtsMatchQuery(trimmedQuery) : null;
-      if (trimmedQuery.length > 0 && ftsMatchQuery === null) {
-        return { items: [], nextCursor: null, totalCount: 0 };
+      const {
+        ids: sessionIds,
+        nextCursor,
+        totalCount,
+      } = listHistoryPageIds(historyQueryExecutor, request);
+      if (sessionIds.length === 0) {
+        return { items: [], nextCursor, totalCount };
       }
 
-      const statusPlaceholders = retainableSessionStatuses.map(() => '?').join(', ');
-      const baseConditions = [`rs.status in (${statusPlaceholders})`];
-      const baseParams: Array<string | number> = [...retainableSessionStatuses];
-
-      if (ftsMatchQuery !== null) {
-        baseConditions.push(
-          `rs.id in (select session_id from ${HISTORY_SEARCH_FTS_TABLE} where ${HISTORY_SEARCH_FTS_TABLE} match ?)`,
-        );
-        baseParams.push(ftsMatchQuery);
-      }
-
-      const baseWhere = baseConditions.join(' and ');
-      const countRow = sqlite
-        .prepare(`select count(*) as total from recording_sessions rs where ${baseWhere}`)
-        .get(...baseParams) as { total: number } | undefined;
-      const totalCount = countRow?.total ?? 0;
-      if (totalCount === 0) {
-        return { items: [], nextCursor: null, totalCount: 0 };
-      }
-
-      const pageConditions = [...baseConditions];
-      const pageParams = [...baseParams];
-      if (request.cursor) {
-        pageConditions.push(
-          '(coalesce(rs.ended_at, rs.created_at) < ? or (coalesce(rs.ended_at, rs.created_at) = ? and rs.id < ?))',
-        );
-        pageParams.push(
-          request.cursor.sortTimestamp,
-          request.cursor.sortTimestamp,
-          request.cursor.id,
-        );
-      }
-
-      const pageRows = sqlite
-        .prepare(`
-          select
-            rs.id as id,
-            coalesce(rs.ended_at, rs.created_at) as sortTimestamp
-          from recording_sessions rs
-          where ${pageConditions.join(' and ')}
-          order by coalesce(rs.ended_at, rs.created_at) desc, rs.id desc
-          limit ?
-        `)
-        .all(...pageParams, limit + 1) as Array<{ id: string; sortTimestamp: number }>;
-
-      const hasMore = pageRows.length > limit;
-      const visibleRows = hasMore ? pageRows.slice(0, limit) : pageRows;
-      if (visibleRows.length === 0) {
-        return { items: [], nextCursor: null, totalCount };
-      }
-
-      const sessionIds = visibleRows.map((row) => row.id);
       const hydratedSessions = db
         .select({
           session: recordingSessions,
@@ -1015,23 +969,19 @@ export async function createRecordingSessionStore(options: {
       }
 
       const items: RetainedSessionRecord[] = [];
-      for (const row of visibleRows) {
-        const hydrated = sessionById.get(row.id);
+      for (const sessionId of sessionIds) {
+        const hydrated = sessionById.get(sessionId);
         if (!hydrated) {
           continue;
         }
         items.push({
           session: hydrated.session,
           selectedOutput: hydrated.selectedOutput,
-          failedBatches: failedBatchesBySessionId.get(row.id) ?? [],
+          failedBatches: failedBatchesBySessionId.get(sessionId) ?? [],
           rawAudioAvailable:
             hydrated.session.audioPrunedAt === null && existsSync(hydrated.session.rawAudioPath),
         });
       }
-
-      const lastRow = visibleRows.at(-1);
-      const nextCursor =
-        hasMore && lastRow ? { sortTimestamp: lastRow.sortTimestamp, id: lastRow.id } : null;
 
       return { items, nextCursor, totalCount };
     },

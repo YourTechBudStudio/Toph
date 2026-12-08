@@ -103,7 +103,6 @@ export {
   retainableSessionStatuses,
   retainedAudioMaxAgeMs,
   retainedAudioMaxSessions,
-  retainedSessionCount,
   selectSessionsForAudioPruning,
 } from './db/retention';
 export type { AudioPruneCandidate, SelectSessionsForAudioPruningOptions } from './db/retention';
@@ -114,6 +113,13 @@ export {
   recoverLegacyPrunedSessions,
 } from './db/history-search';
 export type { SqliteExecutor } from './db/history-search';
+export { HISTORY_PAGE_SIZE, listHistoryPageIds } from './db/history-page';
+export type {
+  HistoryPageIds,
+  HistoryPageIdsRequest,
+  SqliteBindValue,
+  SqliteQueryExecutor,
+} from './db/history-page';
 
 export { createRulePresetHash, defaultPolishRulePresets } from './polish/builtin-rules';
 export { shippedRulePresetBodyHashes } from './polish/rule-preset-history';
@@ -141,7 +147,8 @@ export {
   normalizeDictionaryEntryDraft,
   normalizeRulePresetDraft,
 } from './polish/writing-drafts';
-export type { PolishRulePresetDraft } from '@toph/desktop-contracts';
+export { MAX_HISTORY_PAGE_LIMIT } from '@toph/desktop-contracts';
+export type { HistoryCursor, PolishRulePresetDraft } from '@toph/desktop-contracts';
 export {
   defaultDictionaryEntries,
   seedDefaultDictionaryEntries,

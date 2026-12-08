@@ -5,7 +5,6 @@ import {
   retainableSessionStatuses,
   retainedAudioMaxAgeMs,
   retainedAudioMaxSessions,
-  retainedSessionCount,
   selectSessionsForAudioPruning,
   type AudioPruneCandidate,
 } from '../../src/index';
@@ -25,10 +24,9 @@ function makeCandidate(
   };
 }
 
-test('exports expected audio retention constants and deprecated alias', () => {
+test('exports expected audio retention constants', () => {
   assert.equal(retainedAudioMaxSessions, 100);
   assert.equal(retainedAudioMaxAgeMs, 7 * DAY_MS);
-  assert.equal(retainedSessionCount, 10);
 });
 
 test('selectSessionsForAudioPruning enforces the 100-session cap newest-first', () => {

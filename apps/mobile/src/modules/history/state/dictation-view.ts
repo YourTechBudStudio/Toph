@@ -31,10 +31,19 @@ const toStatus = (status: RecordingSession['status']): DictationStatus => {
   }
 };
 
+/** The session columns `toDictation` reads. */
+export type DictationSessionFields = Pick<
+  RecordingSession,
+  'id' | 'createdAt' | 'durationMs' | 'status' | 'errorMessage' | 'selectedOutputId'
+>;
+
+/** The output columns `toDictation` reads. */
+export type DictationOutputFields = Pick<SessionOutput, 'id' | 'kind' | 'text' | 'rulePresetId'>;
+
 /** One retained session and its outputs → what history shows. Pure, so it runs under `node --test`. */
 export function toDictation(
-  session: RecordingSession,
-  outputs: readonly SessionOutput[],
+  session: DictationSessionFields,
+  outputs: readonly DictationOutputFields[],
 ): Dictation {
   const raw = outputs.find((output) => output.kind === 'raw_concat') ?? null;
   const selected = outputs.find((output) => output.id === session.selectedOutputId) ?? null;

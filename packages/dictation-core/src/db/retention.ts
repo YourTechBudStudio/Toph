@@ -6,12 +6,6 @@ export const retainedAudioMaxSessions = 100;
 /** Maximum age (7 days) before a session's audio files are pruned from disk. */
 export const retainedAudioMaxAgeMs = 7 * 24 * 60 * 60 * 1000;
 
-/**
- * @deprecated Replaced by `retainedAudioMaxSessions` and `selectSessionsForAudioPruning`.
- * Retained temporarily until desktop and mobile migrate off count-only status pruning.
- */
-export const retainedSessionCount = 10;
-
 /** Statuses that count toward retention and appear in history. `cancelled` and `removed` never do. */
 export const retainableSessionStatuses = [
   'recorded',
