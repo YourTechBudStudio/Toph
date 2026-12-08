@@ -193,7 +193,7 @@ export function SettingsPage({
       ref={mainRef}
       className="relative h-screen overflow-y-auto bg-canvas px-6 pt-8 pb-10 scrollbar-none max-[640px]:px-5 [&::-webkit-scrollbar]:hidden"
     >
-      <AppBackdrop variant="settings" fixed />
+      <AppBackdrop variant="settings" />
 
       <section className="relative mx-auto grid max-w-245 grid-cols-[13.5rem_minmax(0,1fr)] gap-x-6 gap-y-5 max-[820px]:block">
         <header className="col-span-2 flex items-center gap-4 pt-4 pb-5 max-[820px]:mb-5">
