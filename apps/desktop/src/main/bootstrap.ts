@@ -7,7 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { app, shell } from 'electron';
 import type { autoUpdater as electronAutoUpdater } from 'electron-updater';
 
-import type { DictationSessionStatus } from '@toph/desktop-contracts';
+import type {
+  DictationSessionRecord,
+  DictationSessionStatus,
+  HistoryPageRequest,
+  HistoryPageResponse,
+} from '@toph/desktop-contracts';
 import {
   createDefaultAppSettings,
   createPolishService,
@@ -149,6 +154,11 @@ export async function bootstrap(options: {
     paths: dataPaths,
     migrationsFolder: join(mainBundleDir, '../../drizzle'),
   });
+  try {
+    await sessionStore.pruneRetainedSessions();
+  } catch (error) {
+    console.error('Toph could not prune retained session audio on startup.', error);
+  }
   for (const [index, rulePreset] of defaultPolishRulePresets.entries()) {
     await sessionStore.syncDefaultPolishRulePreset({ ...rulePreset, sortOrder: index });
   }
@@ -236,33 +246,43 @@ export async function bootstrap(options: {
     filePath: dataPaths.transcriptionDiagnosticsPath,
     sensitiveRoots: sensitiveErrorReportRoots,
   });
-  const refreshRecentSessions = async (detailsBySessionId: Record<string, string> = {}) => {
-    stateStore.setRecentSessions(
-      (await sessionStore.listRecentRetainedSessions(8)).map((record) => ({
-        id: record.session.id,
-        status: record.session.status as DictationSessionStatus,
-        createdAt: record.session.createdAt,
-        errorMessage: record.session.errorMessage
-          ? sanitizeErrorMessage(record.session.errorMessage, sensitiveErrorReportRoots)
-          : null,
-        errorReport: buildSessionErrorReport(record, sensitiveErrorReportRoots),
-        canRetry: record.rawAudioAvailable,
-        selectedOutput: record.selectedOutput
-          ? {
-              id: record.selectedOutput.id,
-              text: record.selectedOutput.text,
-              kind: record.selectedOutput.kind,
-              rulePresetId: record.selectedOutput.rulePresetId,
-              rulePresetHash: record.selectedOutput.rulePresetHash,
-              createdAt: record.selectedOutput.createdAt,
-            }
-          : null,
-        pasteStatus: 'idle',
-        pasteDetail: detailsBySessionId[record.session.id] ?? 'Loaded from local history.',
-      })),
-    );
+  const toDictationSessionRecord = (
+    record: Awaited<ReturnType<typeof sessionStore.listHistoryPage>>['items'][number],
+  ): DictationSessionRecord => ({
+    id: record.session.id,
+    status: record.session.status as DictationSessionStatus,
+    createdAt: record.session.createdAt,
+    errorMessage: record.session.errorMessage
+      ? sanitizeErrorMessage(record.session.errorMessage, sensitiveErrorReportRoots)
+      : null,
+    errorReport: buildSessionErrorReport(record, sensitiveErrorReportRoots),
+    audioPrunedAt: record.session.audioPrunedAt,
+    canRetry: record.rawAudioAvailable,
+    selectedOutput: record.selectedOutput
+      ? {
+          id: record.selectedOutput.id,
+          text: record.selectedOutput.text,
+          kind: record.selectedOutput.kind,
+          rulePresetId: record.selectedOutput.rulePresetId,
+          rulePresetHash: record.selectedOutput.rulePresetHash,
+          createdAt: record.selectedOutput.createdAt,
+        }
+      : null,
+    pasteStatus: 'idle',
+    pasteDetail: 'Loaded from local history.',
+  });
+  const listHistory = async (request?: HistoryPageRequest): Promise<HistoryPageResponse> => {
+    const page = await sessionStore.listHistoryPage(request);
+    return {
+      items: page.items.map(toDictationSessionRecord),
+      nextCursor: page.nextCursor,
+      totalCount: page.totalCount,
+    };
   };
-  await refreshRecentSessions();
+  const notifyHistoryChanged = async () => {
+    stateStore.bumpHistoryRevision();
+  };
+  await notifyHistoryChanged();
   const audioRecorder = createElectronCaptureAudioRecorder();
   const vadRuntime = createDefaultStreamingVadRuntime({
     onStatusChanged: stateStore.setVadRuntimeStatus,
@@ -363,7 +383,7 @@ export async function bootstrap(options: {
     windows,
     onPasteSupportMayHaveChanged: refreshPasteSupport,
     onDashboardStatsChanged: refreshDashboardStats,
-    onRecentSessionsChanged: refreshRecentSessions,
+    onRecentSessionsChanged: notifyHistoryChanged,
     diagnostics: transcriptionDiagnostics,
   });
   let ruleSwitcherTimer: ReturnType<typeof setTimeout> | null = null;
@@ -695,12 +715,13 @@ export async function bootstrap(options: {
     refreshPermissions: async () => {
       await refreshReadiness();
     },
+    listHistory,
     rerunSession: async (sessionId) => {
       try {
         await dictation.rerunSession(sessionId);
       } finally {
         await refreshDashboardStats();
-        await refreshRecentSessions({ [sessionId]: 'Rerun from retained raw audio.' });
+        await notifyHistoryChanged();
       }
     },
     deleteSession: async (sessionId) => {
@@ -710,7 +731,7 @@ export async function bootstrap(options: {
 
       await sessionStore.removeSession(sessionId);
       await refreshDashboardStats();
-      await refreshRecentSessions();
+      await notifyHistoryChanged();
     },
     checkForUpdates: updates.checkForUpdates,
     downloadUpdate: updates.downloadUpdate,

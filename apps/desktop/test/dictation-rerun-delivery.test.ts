@@ -269,7 +269,7 @@ test('active failed-session retry shows copied fallback when paste fails after c
   assert.equal(harness.stateStore.getState().phase, 'copied');
   assert.equal(harness.stateStore.getState().lastPasteAttempt.status, 'clipboard-only');
   assert.equal(harness.stateStore.getState().lastPasteAttempt.detail, 'Transcription copied.');
-  assert.equal(harness.stateStore.getState().recentSessions[0]?.pasteStatus, 'clipboard-only');
+  assert.ok(harness.stateStore.getState().historyRevision >= 1);
   assert.equal(harness.pasteSupportRefreshes, 1);
 });
 
@@ -291,8 +291,7 @@ test('active failed-session retry completes consistently when clipboard write fa
   assert.equal(harness.stateStore.getState().phase, 'idle');
   assert.equal(harness.stateStore.getState().activeFailure, null);
   assert.equal(harness.stateStore.getState().lastPasteAttempt.status, 'failed');
-  assert.equal(harness.stateStore.getState().recentSessions[0]?.status, 'completed');
-  assert.equal(harness.stateStore.getState().recentSessions[0]?.pasteStatus, 'failed');
+  assert.ok(harness.stateStore.getState().historyRevision >= 1);
 });
 
 test('history rerun remains delivery-neutral while idle', async () => {

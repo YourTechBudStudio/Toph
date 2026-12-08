@@ -130,7 +130,7 @@ function mixedRoutingState(overrides: Partial<AppState> = {}): AppState {
     pasteSupport: { helper: 'ydotool', detail: 'Clipboard-first mode is active.' },
     lastPasteAttempt: { helper: 'ydotool', status: 'idle', detail: 'Nothing pasted yet.' },
     lastTranscript: null,
-    recentSessions: [],
+    historyRevision: 0,
     dashboardStats: {
       rollingWindowDays: 28,
       words: 0,

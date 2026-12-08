@@ -50,7 +50,7 @@ export interface DesktopStateStore {
   setPermissions: (permissions: PermissionState) => void;
   setVadRuntimeStatus: (status: VadRuntimeStatus) => void;
   setPasteSupport: (pasteSupport: PasteSupport) => void;
-  setRecentSessions: (sessions: DictationSessionRecord[]) => void;
+  bumpHistoryRevision: () => void;
   setDashboardStats: (dashboardStats: DashboardStats) => void;
   setPhase: (phase: DictationPhase) => void;
   startListening: (options?: {
@@ -150,7 +150,7 @@ function createInitialState(options: { appVersion: string }): AppState {
       detail: 'No transcript has been pasted yet.',
     },
     lastTranscript: null,
-    recentSessions: [],
+    historyRevision: 0,
     dashboardStats: {
       rollingWindowDays: 28,
       words: 0,
@@ -281,11 +281,9 @@ export function createDesktopStateStore(initialStateOptions: {
       });
     },
 
-    setRecentSessions(sessions) {
+    bumpHistoryRevision() {
       commit((draft) => {
-        draft.recentSessions = sessions.slice(0, 8);
-        draft.lastTranscript =
-          sessions.find((session) => session.selectedOutput)?.selectedOutput?.text ?? null;
+        draft.historyRevision += 1;
       });
     },
 
@@ -402,37 +400,12 @@ export function createDesktopStateStore(initialStateOptions: {
 
     completeTranscription(transcript, pasteAttempt, options) {
       commit((draft) => {
-        const createdAt = options?.createdAt ?? Date.now();
-        const sessionId = options?.sessionId;
-        const selectedOutput = {
-          id: options?.id ?? `${createdAt}`,
-          text: transcript,
-          kind: options?.kind ?? 'raw_concat',
-          rulePresetId: options?.rulePresetId ?? null,
-          rulePresetHash: options?.rulePresetHash ?? null,
-          createdAt,
-        };
-        const nextSession: DictationSessionRecord = {
-          id: sessionId ?? selectedOutput.id,
-          status: 'completed',
-          createdAt,
-          errorMessage: null,
-          errorReport: null,
-          canRetry: true,
-          selectedOutput,
-          pasteStatus: pasteAttempt.status,
-          pasteDetail: pasteAttempt.detail,
-        };
-
         draft.phase = options?.presentation === 'copied' ? 'copied' : 'idle';
         draft.activeFailure = null;
         draft.activeInputDeviceFallback = null;
         draft.lastTranscript = transcript;
         draft.lastPasteAttempt = pasteAttempt;
-        draft.recentSessions = [
-          nextSession,
-          ...draft.recentSessions.filter((session) => session.id !== nextSession.id),
-        ].slice(0, 8);
+        draft.historyRevision += 1;
       });
     },
   };

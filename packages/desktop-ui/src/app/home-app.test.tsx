@@ -136,7 +136,7 @@ const baseState: AppState = {
     detail: 'No transcript has been pasted yet.',
   },
   lastTranscript: null,
-  recentSessions: [],
+  historyRevision: 0,
   dashboardStats: {
     rollingWindowDays: 28,
     words: 0,
@@ -180,11 +180,12 @@ describe('HomeApp', () => {
     render(<HomeApp client={createClient(baseState)} />);
 
     await screen.findByRole('heading', { name: 'Toph' });
-    expect(screen.getByText('Nothing here yet.')).toBeTruthy();
+    await screen.findByText('Nothing here yet.');
     expect(screen.getByText('All systems go')).toBeTruthy();
     expect(screen.getByText('Your last 28 days. Tiny wins, conveniently quantified.')).toBeTruthy();
     expect(screen.getByText('28 days')).toBeTruthy();
     expect(screen.getByText('time saved')).toBeTruthy();
+    expect(screen.getByText('Audio retained for up to 100 items or 7 days')).toBeTruthy();
   });
 
   it('renders Linux window controls that call native window actions', async () => {
@@ -518,43 +519,52 @@ describe('HomeApp', () => {
       value: { writeText },
       configurable: true,
     });
-    const stateWithSessions: AppState = {
-      ...baseState,
-      recentSessions: [
-        {
-          id: 'session-1',
-          status: 'completed',
+    const historyItems = [
+      {
+        id: 'session-1',
+        status: 'completed' as const,
+        createdAt: Date.now() - 120_000,
+        errorMessage: null,
+        errorReport: null,
+        audioPrunedAt: null,
+        canRetry: true,
+        selectedOutput: {
+          id: 'conv-1',
+          text: 'This is a test dictation result from the mock flow.',
+          kind: 'polished' as const,
+          rulePresetId: 'engineer',
+          rulePresetHash: 'hash',
           createdAt: Date.now() - 120_000,
-          errorMessage: null,
-          errorReport: null,
-          canRetry: true,
-          selectedOutput: {
-            id: 'conv-1',
-            text: 'This is a test dictation result from the mock flow.',
-            kind: 'polished',
-            rulePresetId: 'engineer',
-            rulePresetHash: 'hash',
-            createdAt: Date.now() - 120_000,
-          },
-          pasteStatus: 'success',
-          pasteDetail: 'Pasted via ydotool.',
         },
-        {
-          id: 'session-2',
-          status: 'failed',
-          createdAt: Date.now() - 600_000,
-          errorMessage: '1 transcription batch failed or did not finish.',
-          errorReport:
-            'Toph error report\n\nSession: session-2\n\nSession error:\n1 transcription batch failed or did not finish.\n\nBatch errors:\n1. batch-1\n   Sequence: 0\n   Attempts: 3\n   Error: OpenAI-sub transcription failed: HTTP 500 provider exploded.',
-          canRetry: true,
-          selectedOutput: null,
-          pasteStatus: 'idle',
-          pasteDetail: 'Loaded from local history.',
-        },
-      ],
-    };
+        pasteStatus: 'success' as const,
+        pasteDetail: 'Pasted via ydotool.',
+      },
+      {
+        id: 'session-2',
+        status: 'failed' as const,
+        createdAt: Date.now() - 600_000,
+        errorMessage: '1 transcription batch failed or did not finish.',
+        errorReport:
+          'Toph error report\n\nSession: session-2\n\nSession error:\n1 transcription batch failed or did not finish.\n\nBatch errors:\n1. batch-1\n   Sequence: 0\n   Attempts: 3\n   Error: OpenAI-sub transcription failed: HTTP 500 provider exploded.',
+        audioPrunedAt: null,
+        canRetry: true,
+        selectedOutput: null,
+        pasteStatus: 'idle' as const,
+        pasteDetail: 'Loaded from local history.',
+      },
+    ];
 
-    render(<HomeApp client={createClient(stateWithSessions)} />);
+    render(
+      <HomeApp
+        client={createClient(baseState, {
+          listHistory: async () => ({
+            items: historyItems,
+            nextCursor: null,
+            totalCount: historyItems.length,
+          }),
+        })}
+      />,
+    );
 
     await screen.findByText('This is a test dictation result from the mock flow.');
     expect(screen.queryByText('Pasted')).toBeNull();
@@ -580,6 +590,217 @@ describe('HomeApp', () => {
         ),
       );
     });
+  });
+
+  it('supports debounced search filtering and empty search state', async () => {
+    const allItems = [
+      {
+        id: 'session-a',
+        status: 'completed' as const,
+        createdAt: Date.now() - 60_000,
+        errorMessage: null,
+        errorReport: null,
+        audioPrunedAt: null,
+        canRetry: true,
+        selectedOutput: {
+          id: 'out-a',
+          text: 'Ship the Kubernetes cluster update',
+          kind: 'polished' as const,
+          rulePresetId: 'engineer',
+          rulePresetHash: 'hash',
+          createdAt: Date.now() - 60_000,
+        },
+        pasteStatus: 'idle' as const,
+        pasteDetail: 'Loaded from local history.',
+      },
+      {
+        id: 'session-b',
+        status: 'completed' as const,
+        createdAt: Date.now() - 120_000,
+        errorMessage: null,
+        errorReport: null,
+        audioPrunedAt: null,
+        canRetry: true,
+        selectedOutput: {
+          id: 'out-b',
+          text: 'Buy groceries after work',
+          kind: 'polished' as const,
+          rulePresetId: 'engineer',
+          rulePresetHash: 'hash',
+          createdAt: Date.now() - 120_000,
+        },
+        pasteStatus: 'idle' as const,
+        pasteDetail: 'Loaded from local history.',
+      },
+    ];
+    const listHistory = vi.fn<DesktopApi['listHistory']>(async (request) => {
+      const q = request?.query?.trim().toLowerCase() ?? '';
+      const filtered = q
+        ? allItems.filter((item) => item.selectedOutput?.text.toLowerCase().includes(q))
+        : allItems;
+      return { items: filtered, nextCursor: null, totalCount: filtered.length };
+    });
+
+    render(<HomeApp client={createClient(baseState, { listHistory })} />);
+
+    await screen.findByText('Ship the Kubernetes cluster update');
+    expect(screen.getByText('Buy groceries after work')).toBeTruthy();
+
+    const searchInput = screen.getByLabelText('Search dictations');
+    fireEvent.change(searchInput, { target: { value: 'kubernetes' } });
+
+    await waitFor(() => {
+      expect(screen.queryByText('Buy groceries after work')).toBeNull();
+    });
+    expect(screen.getByText('Ship the Kubernetes cluster update')).toBeTruthy();
+
+    fireEvent.change(searchInput, { target: { value: 'nonexistent-term' } });
+    await screen.findByText('No matching dictations');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    await screen.findByText('Buy groceries after work');
+  });
+
+  it('loads additional pages when Load more is clicked', async () => {
+    const page1 = [
+      {
+        id: 'session-1',
+        status: 'completed' as const,
+        createdAt: Date.now() - 10_000,
+        errorMessage: null,
+        errorReport: null,
+        audioPrunedAt: null,
+        canRetry: true,
+        selectedOutput: {
+          id: 'out-1',
+          text: 'First page dictation',
+          kind: 'polished' as const,
+          rulePresetId: 'engineer',
+          rulePresetHash: 'hash',
+          createdAt: Date.now() - 10_000,
+        },
+        pasteStatus: 'idle' as const,
+        pasteDetail: 'Loaded from local history.',
+      },
+    ];
+    const page2 = [
+      {
+        id: 'session-2',
+        status: 'completed' as const,
+        createdAt: Date.now() - 20_000,
+        errorMessage: null,
+        errorReport: null,
+        audioPrunedAt: null,
+        canRetry: true,
+        selectedOutput: {
+          id: 'out-2',
+          text: 'Second page dictation',
+          kind: 'polished' as const,
+          rulePresetId: 'engineer',
+          rulePresetHash: 'hash',
+          createdAt: Date.now() - 20_000,
+        },
+        pasteStatus: 'idle' as const,
+        pasteDetail: 'Loaded from local history.',
+      },
+    ];
+    const listHistory = vi.fn<DesktopApi['listHistory']>(async (request) => {
+      if (request?.cursor) {
+        return { items: page2, nextCursor: null, totalCount: 2 };
+      }
+      return {
+        items: page1,
+        nextCursor: { sortTimestamp: page1[0]!.createdAt, id: page1[0]!.id },
+        totalCount: 2,
+      };
+    });
+
+    render(<HomeApp client={createClient(baseState, { listHistory })} />);
+
+    await screen.findByText('First page dictation');
+    await screen.findByText('Second page dictation');
+    expect(listHistory).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps pruned completed, failed, and no-speech sessions visible with a disabled Refresh tooltip', async () => {
+    const prunedAt = Date.now() - 1_000;
+    const prunedItems = [
+      {
+        id: 'session-pruned-completed',
+        status: 'completed' as const,
+        createdAt: Date.now() - 10 * 24 * 60 * 60 * 1000,
+        errorMessage: null,
+        errorReport: null,
+        audioPrunedAt: prunedAt,
+        canRetry: false,
+        selectedOutput: {
+          id: 'out-pruned',
+          text: 'Older completed transcript after audio pruning',
+          kind: 'polished' as const,
+          rulePresetId: 'engineer',
+          rulePresetHash: 'hash',
+          createdAt: Date.now() - 10 * 24 * 60 * 60 * 1000,
+        },
+        pasteStatus: 'idle' as const,
+        pasteDetail: 'Loaded from local history.',
+      },
+      {
+        id: 'session-pruned-failed',
+        status: 'failed' as const,
+        createdAt: Date.now() - 11 * 24 * 60 * 60 * 1000,
+        errorMessage: 'Provider timeout',
+        errorReport: null,
+        audioPrunedAt: prunedAt,
+        canRetry: false,
+        selectedOutput: null,
+        pasteStatus: 'idle' as const,
+        pasteDetail: 'Loaded from local history.',
+      },
+      {
+        id: 'session-pruned-nospeech',
+        status: 'no_speech' as const,
+        createdAt: Date.now() - 12 * 24 * 60 * 60 * 1000,
+        errorMessage: null,
+        errorReport: null,
+        audioPrunedAt: prunedAt,
+        canRetry: false,
+        selectedOutput: null,
+        pasteStatus: 'idle' as const,
+        pasteDetail: 'Loaded from local history.',
+      },
+    ];
+
+    render(
+      <HomeApp
+        client={createClient(baseState, {
+          listHistory: async () => ({
+            items: prunedItems,
+            nextCursor: null,
+            totalCount: prunedItems.length,
+          }),
+        })}
+      />,
+    );
+
+    await screen.findByText('Older completed transcript after audio pruning');
+    expect(screen.getByText('Provider timeout')).toBeTruthy();
+    expect(screen.getByText('No speech')).toBeTruthy();
+
+    const rerunButtons = screen.getAllByRole('button', { name: 'Rerun workflow' });
+    expect(rerunButtons).toHaveLength(3);
+    for (const button of rerunButtons) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    }
+
+    const tooltipTriggers = screen.getAllByLabelText(
+      'Audio was pruned after 7 days or 100 sessions',
+    );
+    expect(tooltipTriggers).toHaveLength(3);
+    fireEvent.focus(tooltipTriggers[0]!);
+    await screen.findByRole('tooltip');
+    expect(screen.getByRole('tooltip').textContent).toBe(
+      'Audio was pruned after 7 days or 100 sessions',
+    );
   });
 
   it('renders onboarding when required permissions are missing', async () => {

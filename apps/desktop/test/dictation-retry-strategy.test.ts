@@ -10,6 +10,7 @@ function session(
 ) {
   return {
     status: 'failed' as const,
+    audioPrunedAt: null,
     transcriptionProviderId: 'openai-sub',
     transcriptionModel: 'chatgpt-backend-transcribe',
     ...overrides,
@@ -88,5 +89,19 @@ test('is not retryable while no transcription provider is chosen', () => {
   assert.deepEqual(strategy, {
     kind: 'not-retryable',
     reason: 'Choose a transcription provider before retrying.',
+  });
+});
+
+test('is not retryable when session audio has been pruned even if batches are transcribed', () => {
+  const strategy = resolveDictationRetryStrategy({
+    session: session({ status: 'completed', audioPrunedAt: 1_700_000_000_000 }),
+    batches: [batch({ status: 'transcribed' })],
+    routing,
+    batchAudioExists: () => true,
+  });
+
+  assert.deepEqual(strategy, {
+    kind: 'not-retryable',
+    reason: 'Session no longer has retained audio.',
   });
 });

@@ -3,6 +3,7 @@ import { ipcMain } from 'electron';
 import {
   DESKTOP_IPC_CHANNELS,
   isShortcutChord,
+  MAX_HISTORY_PAGE_LIMIT,
   PERMISSION_REQUIREMENT_IDS,
   PROVIDER_IDS,
   PROVIDER_SETTINGS_GROUPS,
@@ -11,6 +12,9 @@ import {
   type AppState,
   type AudioDevicePreference,
   type DictionaryEntryDraft,
+  type HistoryCursor,
+  type HistoryPageRequest,
+  type HistoryPageResponse,
   type OverlaySize,
   type PermissionRequirementId,
   type PolishRulePresetDraft,
@@ -99,6 +103,56 @@ function isDictionaryEntryDraft(value: unknown): value is DictionaryEntryDraft {
   );
 }
 
+function parseHistoryPageRequest(value: unknown): HistoryPageRequest | null {
+  if (value === undefined) {
+    return {};
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return null;
+  }
+
+  const candidate = value as Record<string, unknown>;
+  const parsed: HistoryPageRequest = {};
+
+  if (candidate.limit !== undefined) {
+    if (
+      typeof candidate.limit !== 'number' ||
+      !Number.isFinite(candidate.limit) ||
+      candidate.limit < 1
+    ) {
+      return null;
+    }
+    parsed.limit = Math.min(MAX_HISTORY_PAGE_LIMIT, Math.trunc(candidate.limit));
+  }
+
+  if (candidate.cursor !== undefined && candidate.cursor !== null) {
+    if (typeof candidate.cursor !== 'object' || Array.isArray(candidate.cursor)) {
+      return null;
+    }
+    const cursor = candidate.cursor as Partial<HistoryCursor>;
+    if (
+      typeof cursor.sortTimestamp !== 'number' ||
+      !Number.isFinite(cursor.sortTimestamp) ||
+      typeof cursor.id !== 'string' ||
+      cursor.id.trim().length === 0
+    ) {
+      return null;
+    }
+    parsed.cursor = { sortTimestamp: cursor.sortTimestamp, id: cursor.id };
+  } else if (candidate.cursor === null) {
+    parsed.cursor = null;
+  }
+
+  if (candidate.query !== undefined) {
+    if (typeof candidate.query !== 'string') {
+      return null;
+    }
+    parsed.query = candidate.query;
+  }
+
+  return parsed;
+}
+
 export function registerDesktopIpc(options: {
   /** Used to validate provider setting writes against what the provider actually declares. */
   providerRegistry: Pick<ProviderRegistry, 'get'>;
@@ -146,6 +200,7 @@ export function registerDesktopIpc(options: {
   deleteDictionaryEntry: (id: string) => Promise<void>;
   performPermissionAction: (permissionId: PermissionRequirementId) => Promise<void>;
   refreshPermissions: () => Promise<void>;
+  listHistory: (request?: HistoryPageRequest) => Promise<HistoryPageResponse>;
   rerunSession: (sessionId: string) => Promise<void>;
   deleteSession: (sessionId: string) => Promise<void>;
   checkForUpdates: () => Promise<void>;
@@ -440,6 +495,14 @@ export function registerDesktopIpc(options: {
   ipcMain.handle(DESKTOP_IPC_CHANNELS.refreshPermissions, async () => {
     await options.refreshPermissions();
   });
+  ipcMain.handle(DESKTOP_IPC_CHANNELS.listHistory, async (_event, request: unknown) => {
+    const parsed = parseHistoryPageRequest(request);
+    if (!parsed) {
+      throw new Error('Invalid history query.');
+    }
+
+    return options.listHistory(parsed);
+  });
   ipcMain.handle(DESKTOP_IPC_CHANNELS.rerunSession, async (_event, sessionId: unknown) => {
     if (typeof sessionId !== 'string' || sessionId.trim().length === 0) {
       throw new Error('Invalid session.');
@@ -512,6 +575,7 @@ export function registerDesktopIpc(options: {
     ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.deleteDictionaryEntry);
     ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.performPermissionAction);
     ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.refreshPermissions);
+    ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.listHistory);
     ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.rerunSession);
     ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.deleteSession);
     ipcMain.removeHandler(DESKTOP_IPC_CHANNELS.checkForUpdates);

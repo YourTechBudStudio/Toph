@@ -4,23 +4,33 @@ import { mkdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import Database from 'better-sqlite3';
-import { and, asc, desc, eq, inArray, ne } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 
-import { MAX_POLISH_RULE_PRESETS, type DashboardStats } from '@toph/desktop-contracts';
+import {
+  MAX_HISTORY_PAGE_LIMIT,
+  MAX_POLISH_RULE_PRESETS,
+  type DashboardStats,
+  type HistoryCursor,
+  type HistoryPageRequest,
+} from '@toph/desktop-contracts';
 import {
   batchTranscripts,
   batchSourceRanges,
+  buildFtsMatchQuery,
   dictionaryEntries,
+  ensureHistorySearchIndex,
+  HISTORY_SEARCH_FTS_TABLE,
   recordingSessions,
+  recoverLegacyPrunedSessions,
   polishRulePresets,
   providerUsageEvents,
+  selectSessionsForAudioPruning,
   sessionOutputs,
   timelineRegions,
   transcriptionBatches,
   retainableSessionStatuses,
-  retainedSessionCount,
   shouldUpgradeRulePresetBody,
   type BatchTranscript,
   type DictionaryEntry,
@@ -30,6 +40,7 @@ import {
   type ProviderUsageEvent,
   type RecordingSession,
   type SessionOutput,
+  type SqliteExecutor,
   type TimelineRegionDraft,
   type TranscriptionBatch,
 } from '@toph/dictation-core';
@@ -120,7 +131,7 @@ export interface RecordingSessionStore {
     supersedesPolishChunkUsage?: boolean;
   }) => Promise<void>;
   selectSessionOutput: (options: { sessionId: string; outputId: string }) => Promise<void>;
-  listRecentRetainedSessions: (limit: number) => Promise<RetainedSessionRecord[]>;
+  listHistoryPage: (request?: HistoryPageRequest) => Promise<HistoryPageStoreResult>;
   getDashboardStats: (options: {
     now: number;
     rollingWindowDays: number;
@@ -170,7 +181,7 @@ export interface RecordingSessionStore {
     enabled: boolean;
     activeRulePresetId: string | null;
   } | null>;
-  pruneRetainedSessions: () => Promise<void>;
+  pruneRetainedSessions: (options?: { now?: number }) => Promise<void>;
   close: () => void;
 }
 
@@ -179,6 +190,12 @@ export interface RetainedSessionRecord {
   selectedOutput: SessionOutput | null;
   failedBatches: TranscriptionBatch[];
   rawAudioAvailable: boolean;
+}
+
+export interface HistoryPageStoreResult {
+  items: RetainedSessionRecord[];
+  nextCursor: HistoryCursor | null;
+  totalCount: number;
 }
 
 function createSessionId() {
@@ -201,6 +218,17 @@ function createSessionStoreDatabase(options: { databasePath: string; migrationsF
     migrate(db, { migrationsFolder: options.migrationsFolder });
   }
   ensureCurrentWritableSchema(sqlite);
+
+  const sqliteExecutor: SqliteExecutor = {
+    exec(sql) {
+      sqlite.exec(sql);
+    },
+    hasRow(sql) {
+      return sqlite.prepare(sql).get() !== undefined;
+    },
+  };
+  recoverLegacyPrunedSessions(sqliteExecutor);
+  ensureHistorySearchIndex(sqliteExecutor);
 
   return { sqlite, db };
 }
@@ -894,37 +922,118 @@ export async function createRecordingSessionStore(options: {
       });
     },
 
-    async listRecentRetainedSessions(limit) {
-      const rows = db
+    async listHistoryPage(request = {}) {
+      const limit = Math.max(1, Math.min(MAX_HISTORY_PAGE_LIMIT, Math.trunc(request.limit ?? 25)));
+      const trimmedQuery = request.query?.trim() ?? '';
+      const ftsMatchQuery = trimmedQuery.length > 0 ? buildFtsMatchQuery(trimmedQuery) : null;
+      if (trimmedQuery.length > 0 && ftsMatchQuery === null) {
+        return { items: [], nextCursor: null, totalCount: 0 };
+      }
+
+      const statusPlaceholders = retainableSessionStatuses.map(() => '?').join(', ');
+      const baseConditions = [`rs.status in (${statusPlaceholders})`];
+      const baseParams: Array<string | number> = [...retainableSessionStatuses];
+
+      if (ftsMatchQuery !== null) {
+        baseConditions.push(
+          `rs.id in (select session_id from ${HISTORY_SEARCH_FTS_TABLE} where ${HISTORY_SEARCH_FTS_TABLE} match ?)`,
+        );
+        baseParams.push(ftsMatchQuery);
+      }
+
+      const baseWhere = baseConditions.join(' and ');
+      const countRow = sqlite
+        .prepare(`select count(*) as total from recording_sessions rs where ${baseWhere}`)
+        .get(...baseParams) as { total: number } | undefined;
+      const totalCount = countRow?.total ?? 0;
+      if (totalCount === 0) {
+        return { items: [], nextCursor: null, totalCount: 0 };
+      }
+
+      const pageConditions = [...baseConditions];
+      const pageParams = [...baseParams];
+      if (request.cursor) {
+        pageConditions.push(
+          '(coalesce(rs.ended_at, rs.created_at) < ? or (coalesce(rs.ended_at, rs.created_at) = ? and rs.id < ?))',
+        );
+        pageParams.push(
+          request.cursor.sortTimestamp,
+          request.cursor.sortTimestamp,
+          request.cursor.id,
+        );
+      }
+
+      const pageRows = sqlite
+        .prepare(`
+          select
+            rs.id as id,
+            coalesce(rs.ended_at, rs.created_at) as sortTimestamp
+          from recording_sessions rs
+          where ${pageConditions.join(' and ')}
+          order by coalesce(rs.ended_at, rs.created_at) desc, rs.id desc
+          limit ?
+        `)
+        .all(...pageParams, limit + 1) as Array<{ id: string; sortTimestamp: number }>;
+
+      const hasMore = pageRows.length > limit;
+      const visibleRows = hasMore ? pageRows.slice(0, limit) : pageRows;
+      if (visibleRows.length === 0) {
+        return { items: [], nextCursor: null, totalCount };
+      }
+
+      const sessionIds = visibleRows.map((row) => row.id);
+      const hydratedSessions = db
         .select({
           session: recordingSessions,
           selectedOutput: sessionOutputs,
         })
         .from(recordingSessions)
         .leftJoin(sessionOutputs, eq(recordingSessions.selectedOutputId, sessionOutputs.id))
-        .where(inArray(recordingSessions.status, retainableSessionStatuses))
-        .orderBy(desc(recordingSessions.createdAt))
+        .where(inArray(recordingSessions.id, sessionIds))
         .all();
+      const sessionById = new Map(hydratedSessions.map((row) => [row.session.id, row]));
 
-      return rows
-        .map((row) => ({
-          session: row.session,
-          selectedOutput: row.selectedOutput,
-          failedBatches: db
-            .select()
-            .from(transcriptionBatches)
-            .where(
-              and(
-                eq(transcriptionBatches.sessionId, row.session.id),
-                eq(transcriptionBatches.status, 'failed'),
-              ),
-            )
-            .orderBy(asc(transcriptionBatches.sequence))
-            .all(),
-          rawAudioAvailable: existsSync(row.session.rawAudioPath),
-        }))
-        .filter((row) => row.rawAudioAvailable)
-        .slice(0, limit);
+      const allFailedBatches = db
+        .select()
+        .from(transcriptionBatches)
+        .where(
+          and(
+            inArray(transcriptionBatches.sessionId, sessionIds),
+            eq(transcriptionBatches.status, 'failed'),
+          ),
+        )
+        .orderBy(asc(transcriptionBatches.sequence))
+        .all();
+      const failedBatchesBySessionId = new Map<string, TranscriptionBatch[]>();
+      for (const batch of allFailedBatches) {
+        const list = failedBatchesBySessionId.get(batch.sessionId);
+        if (list) {
+          list.push(batch);
+        } else {
+          failedBatchesBySessionId.set(batch.sessionId, [batch]);
+        }
+      }
+
+      const items: RetainedSessionRecord[] = [];
+      for (const row of visibleRows) {
+        const hydrated = sessionById.get(row.id);
+        if (!hydrated) {
+          continue;
+        }
+        items.push({
+          session: hydrated.session,
+          selectedOutput: hydrated.selectedOutput,
+          failedBatches: failedBatchesBySessionId.get(row.id) ?? [],
+          rawAudioAvailable:
+            hydrated.session.audioPrunedAt === null && existsSync(hydrated.session.rawAudioPath),
+        });
+      }
+
+      const lastRow = visibleRows.at(-1);
+      const nextCursor =
+        hasMore && lastRow ? { sortTimestamp: lastRow.sortTimestamp, id: lastRow.id } : null;
+
+      return { items, nextCursor, totalCount };
     },
 
     async getDashboardStats({ now, rollingWindowDays, typingWpm }) {
@@ -1031,7 +1140,11 @@ export async function createRecordingSessionStore(options: {
       if (!row) {
         throw new Error(`Session ${sessionId} is not available.`);
       }
-      if (row.session.status === 'removed' || row.session.status === 'cancelled') {
+      if (
+        row.session.status === 'removed' ||
+        row.session.status === 'cancelled' ||
+        row.session.audioPrunedAt !== null
+      ) {
         throw new Error(`Session ${sessionId} no longer has retained audio.`);
       }
       if (!existsSync(row.session.rawAudioPath)) {
@@ -1365,15 +1478,20 @@ export async function createRecordingSessionStore(options: {
       };
     },
 
-    async pruneRetainedSessions() {
-      const terminalSessions = db
+    async pruneRetainedSessions(pruneOptions) {
+      const now = pruneOptions?.now ?? Date.now();
+      const unprunedSessions = db
         .select()
         .from(recordingSessions)
-        .where(inArray(recordingSessions.status, retainableSessionStatuses))
-        .orderBy(desc(recordingSessions.endedAt), desc(recordingSessions.createdAt))
+        .where(
+          and(
+            inArray(recordingSessions.status, retainableSessionStatuses),
+            isNull(recordingSessions.audioPrunedAt),
+          ),
+        )
         .all();
 
-      const sessionsToPrune = terminalSessions.slice(retainedSessionCount);
+      const sessionsToPrune = selectSessionsForAudioPruning(unprunedSessions, { now });
       if (sessionsToPrune.length === 0) {
         return;
       }
@@ -1382,7 +1500,7 @@ export async function createRecordingSessionStore(options: {
         sessionsToPrune.map(async (session) => {
           await rm(dirname(session.rawAudioPath), { recursive: true, force: true });
           db.update(recordingSessions)
-            .set({ status: 'removed' })
+            .set({ audioPrunedAt: now })
             .where(eq(recordingSessions.id, session.id))
             .run();
         }),
