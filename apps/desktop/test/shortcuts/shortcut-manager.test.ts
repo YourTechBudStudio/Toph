@@ -40,6 +40,11 @@ const noopLogger = {
   info() {},
   warn() {},
 };
+const noopGnomeShortcutApi = {
+  async installShortcuts() {},
+  async suspendShortcut() {},
+  async removeShortcuts() {},
+};
 
 function createStateStore(chord: ShortcutChord = defaultChord) {
   const state = {
@@ -319,6 +324,7 @@ test('production manager installs rule switcher shortcut while preserving dictat
     },
     shortcutApi,
     environment: linuxX11Environment,
+    gnomeShortcutApi: noopGnomeShortcutApi,
     logger: noopLogger,
   });
 
@@ -350,6 +356,7 @@ test('production manager restores both shortcuts when one registration fails', a
     },
     shortcutApi,
     environment: linuxX11Environment,
+    gnomeShortcutApi: noopGnomeShortcutApi,
     logger: noopLogger,
   });
 
@@ -384,6 +391,7 @@ test('production manager restores both shortcuts when persistence fails', async 
     },
     shortcutApi,
     environment: linuxX11Environment,
+    gnomeShortcutApi: noopGnomeShortcutApi,
     logger: noopLogger,
   });
 
@@ -427,6 +435,7 @@ test('production manager uses GNOME fallback for Unity Wayland without shortcut 
         installedShortcuts.push(...shortcuts);
       },
       async suspendShortcut() {},
+      async removeShortcuts() {},
     },
     logger: noopLogger,
   });
@@ -485,6 +494,7 @@ test('production manager uses Electron backend when Unity Wayland portal is avai
         gnomeInstallAttempted = true;
       },
       async suspendShortcut() {},
+      async removeShortcuts() {},
     },
     logger: noopLogger,
   });
@@ -525,6 +535,7 @@ test('production manager uses stable AppImage launcher for GNOME fallback', asyn
         installedShortcuts.push(...shortcuts);
       },
       async suspendShortcut() {},
+      async removeShortcuts() {},
     },
     logger: noopLogger,
   });
@@ -586,6 +597,7 @@ test(
           installedCommands.push(...shortcuts.map((shortcut) => shortcut.command));
         },
         async suspendShortcut() {},
+        async removeShortcuts() {},
       },
       logger: noopLogger,
     });
@@ -640,6 +652,7 @@ test('GNOME fallback shortcuts start Toph when the trigger channel cannot open',
         installedCommands.push(...shortcuts.map((shortcut) => shortcut.command));
       },
       async suspendShortcut() {},
+      async removeShortcuts() {},
     },
     logger: {
       info() {},
@@ -660,5 +673,111 @@ test('GNOME fallback shortcuts start Toph when the trigger channel cannot open',
   ]);
   assert.deepEqual(warnings, [
     'Shortcut trigger channel could not open; shortcuts will start Toph.',
+  ]);
+});
+
+test('production manager keeps GNOME fallback on Wayland under XWayland even when portal exists', async () => {
+  const stateStore = createStateStore();
+  const shortcutApi = createGlobalShortcutApi([true, true]);
+  const installedShortcuts: Array<{ path: string; command: string; binding: string }> = [];
+  let portalChecked = false;
+  const manager = createShortcutManager({
+    stateStore,
+    config: {
+      launcherScriptPath: '/bin/sh',
+      toggleCaptureFlag: '--toggle-capture',
+      ruleSwitcherFlag: '--rule-switcher',
+    },
+    onDictationTrigger: () => {},
+    onRuleSwitcherTrigger: () => {},
+    persistDictationShortcut: async () => {},
+    persistRuleSwitcherShortcut: async () => {},
+    shortcutApi,
+    environment: {
+      ...unityWaylandEnvironment,
+      ozonePlatform: 'x11',
+    },
+    supportsGlobalShortcutsPortal: async () => {
+      portalChecked = true;
+      return true;
+    },
+    gnomeShortcutApi: {
+      async installShortcuts(shortcuts) {
+        installedShortcuts.push(...shortcuts);
+      },
+      async suspendShortcut() {},
+      async removeShortcuts() {},
+    },
+    logger: noopLogger,
+  });
+
+  await manager.registerSavedShortcuts({
+    dictation: defaultChord,
+    ruleSwitcher: ruleSwitcherChord,
+  });
+
+  assert.equal(portalChecked, false);
+  assert.equal(stateStore.getState().shortcut.backend, 'gnome-custom-shortcut');
+  assert.equal(stateStore.getState().ruleSwitcherShortcut.backend, 'gnome-custom-shortcut');
+  assert.deepEqual(shortcutApi.getRegistrations(), []);
+  assert.equal(installedShortcuts.length, 2);
+});
+
+test('production manager removes stale GNOME shortcuts before registering Electron backend', async () => {
+  const stateStore = createStateStore();
+  const events: string[] = [];
+  const shortcutApi = {
+    register(accelerator: string) {
+      events.push(`electron:register:${accelerator}`);
+      return true;
+    },
+    unregisterAll() {
+      events.push('electron:unregisterAll');
+    },
+  };
+  const removedPaths: string[] = [];
+  const manager = createShortcutManager({
+    stateStore,
+    config: {
+      launcherScriptPath: '/bin/sh',
+      toggleCaptureFlag: '--toggle-capture',
+      ruleSwitcherFlag: '--rule-switcher',
+    },
+    onDictationTrigger: () => {},
+    onRuleSwitcherTrigger: () => {},
+    persistDictationShortcut: async () => {},
+    persistRuleSwitcherShortcut: async () => {},
+    shortcutApi,
+    environment: {
+      ...unityWaylandEnvironment,
+      ozonePlatform: 'wayland',
+    },
+    supportsGlobalShortcutsPortal: async () => true,
+    gnomeShortcutApi: {
+      async installShortcuts() {},
+      async suspendShortcut() {},
+      async removeShortcuts(paths) {
+        events.push('gnome:removeShortcuts');
+        removedPaths.push(...paths);
+      },
+    },
+    logger: noopLogger,
+  });
+
+  await manager.registerSavedShortcuts({
+    dictation: defaultChord,
+    ruleSwitcher: ruleSwitcherChord,
+  });
+
+  assert.equal(stateStore.getState().shortcut.backend, 'electron-global-shortcut');
+  assert.deepEqual(removedPaths, [
+    '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/toph/',
+    '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/toph-rule-switcher/',
+  ]);
+  assert.deepEqual(events, [
+    'gnome:removeShortcuts',
+    'electron:unregisterAll',
+    'electron:register:Control+Alt+Space',
+    'electron:register:Control+Space',
   ]);
 });

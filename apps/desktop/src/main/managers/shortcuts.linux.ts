@@ -29,6 +29,10 @@ const GNOME_TOPH_DICTATION_PATH =
   '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/toph/';
 const GNOME_TOPH_RULE_SWITCHER_PATH =
   '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/toph-rule-switcher/';
+const GNOME_TOPH_SHORTCUT_PATHS = [
+  GNOME_TOPH_DICTATION_PATH,
+  GNOME_TOPH_RULE_SWITCHER_PATH,
+] as const;
 
 const TRIGGER_SOCKET_NAME = 'toph-shortcut-trigger.sock';
 
@@ -97,13 +101,18 @@ async function shouldUseGnomeShortcutFallback(options: {
   environment: ShortcutPlatformBackendOptions['environment'];
   supportsPortal: () => Promise<boolean>;
 }) {
-  const portalSupported = await options.supportsPortal();
   const isWayland = options.environment.sessionType === 'wayland';
   const hasGnomeSettings = isGnomeSettingsDesktop(options.environment.currentDesktop);
+  // When Electron runs on XWayland (--ozone-platform=x11) inside a Wayland session,
+  // globalShortcut uses X11 XGrabKey rather than the Wayland GlobalShortcuts portal,
+  // so shortcut presses never arrive while a native Wayland window is focused.
+  const runningOnXWayland = isWayland && options.environment.ozonePlatform === 'x11';
+  const portalSupported = runningOnXWayland ? null : await options.supportsPortal();
   return {
-    useFallback: isWayland && hasGnomeSettings && !portalSupported,
+    useFallback: isWayland && hasGnomeSettings && (runningOnXWayland || !portalSupported),
     portalSupported,
     hasGnomeSettings,
+    runningOnXWayland,
   };
 }
 
@@ -170,6 +179,27 @@ async function suspendGnomeShortcut(path: string) {
   await gsettingsSet(GNOME_CUSTOM_KEYBINDING_SCHEMA, 'binding', quoteVariantString(''), path);
 }
 
+async function removeGnomeShortcuts(paths: readonly string[]) {
+  const keybindings = parseQuotedStrings(
+    await gsettingsGet(GNOME_MEDIA_KEYS_SCHEMA, 'custom-keybindings'),
+  );
+  const pathsToRemove = paths.filter((path) => keybindings.includes(path));
+  if (pathsToRemove.length === 0) {
+    return;
+  }
+
+  const remainingKeybindings = keybindings.filter((path) => !pathsToRemove.includes(path));
+  await gsettingsSet(
+    GNOME_MEDIA_KEYS_SCHEMA,
+    'custom-keybindings',
+    serializeStringArray(remainingKeybindings),
+  );
+
+  for (const path of pathsToRemove) {
+    await gsettingsSet(GNOME_CUSTOM_KEYBINDING_SCHEMA, 'binding', quoteVariantString(''), path);
+  }
+}
+
 export function createLinuxShortcutBackend(
   options: ShortcutPlatformBackendOptions & { electronBackend: ShortcutPlatformBackend },
 ): ShortcutPlatformBackend {
@@ -177,6 +207,7 @@ export function createLinuxShortcutBackend(
   const gnomeShortcutApi: GnomeShortcutApi = options.gnomeShortcutApi ?? {
     installShortcuts: installGnomeShortcuts,
     suspendShortcut: suspendGnomeShortcut,
+    removeShortcuts: removeGnomeShortcuts,
   };
   let activeBackend: 'electron-global-shortcut' | 'gnome-custom-shortcut' | null = null;
   let triggerChannel: ShortcutTriggerChannel | null = null;
@@ -308,7 +339,9 @@ export function createLinuxShortcutBackend(
       options.logger.info('Resolved Linux shortcut backend.', {
         desktop: options.environment.currentDesktop || 'unknown',
         sessionType: options.environment.sessionType || 'unknown',
-        portalSupported: fallbackDecision.portalSupported,
+        ozonePlatform: options.environment.ozonePlatform || 'default',
+        runningOnXWayland: fallbackDecision.runningOnXWayland,
+        portalSupported: fallbackDecision.portalSupported ?? 'not-checked',
         hasGnomeSettings: fallbackDecision.hasGnomeSettings,
         backend: fallbackDecision.useFallback
           ? 'gnome-custom-shortcut'
@@ -317,6 +350,20 @@ export function createLinuxShortcutBackend(
 
       if (fallbackDecision.useFallback) {
         return registerGnomeShortcuts(chords);
+      }
+
+      triggerChannel?.close();
+      triggerChannel = null;
+      // Clear any previously installed GNOME custom shortcuts so GNOME does not
+      // keep hijacking the chord and running the trigger script without a socket.
+      if (fallbackDecision.hasGnomeSettings) {
+        try {
+          await gnomeShortcutApi.removeShortcuts(GNOME_TOPH_SHORTCUT_PATHS);
+        } catch (error) {
+          options.logger.warn('Could not remove stale GNOME custom shortcuts.', {
+            detail: describeError(error),
+          });
+        }
       }
 
       activeBackend = 'electron-global-shortcut';

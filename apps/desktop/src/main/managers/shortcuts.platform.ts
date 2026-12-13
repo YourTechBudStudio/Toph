@@ -37,6 +37,8 @@ export interface ShortcutEnvironment {
   platform: NodeJS.Platform;
   sessionType: string;
   currentDesktop: string;
+  /** The active Ozone platform on Linux (e.g. `'x11'` when running under XWayland). */
+  ozonePlatform?: string;
   isPackaged?: boolean;
   appImagePath?: string;
   /** Per-user runtime directory (`XDG_RUNTIME_DIR`), private to the user and cleared at logout. */
@@ -53,6 +55,7 @@ export interface GnomeShortcutInstallRequest {
 export interface GnomeShortcutApi {
   installShortcuts: (shortcuts: GnomeShortcutInstallRequest[]) => Promise<void>;
   suspendShortcut: (path: string) => Promise<void>;
+  removeShortcuts: (paths: readonly string[]) => Promise<void>;
 }
 
 export interface ShortcutLogger {
@@ -100,6 +103,10 @@ export function createProcessShortcutEnvironment(): ShortcutEnvironment {
     platform: process.platform,
     sessionType: (process.env.XDG_SESSION_TYPE ?? '').toLowerCase(),
     currentDesktop: (readLinuxCurrentDesktop() ?? '').toLowerCase(),
+    ozonePlatform:
+      process.platform === 'linux'
+        ? (app?.commandLine?.getSwitchValue('ozone-platform') ?? '').toLowerCase()
+        : undefined,
     isPackaged: app?.isPackaged ?? false,
     appImagePath: process.env.APPIMAGE ?? '',
     runtimeDirectory: process.env.XDG_RUNTIME_DIR ?? '',
