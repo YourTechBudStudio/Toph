@@ -1,0 +1,13 @@
+diff --git a/index.js b/index.js
+index 1111111..2222222 100644
+--- a/index.js
++++ b/index.js
+@@ -1,6 +1,7 @@
+ 'use strict';
+ const strictUriEncode = require('strict-uri-encode');
+-const decodeComponent = require('decode-uri-component');
++const _decodeComponent = require('decode-uri-component');
++const decodeComponent = typeof _decodeComponent === 'function' ? _decodeComponent : _decodeComponent.default;
+ const splitOnFirst = require('split-on-first');
+ const filterObject = require('filter-obj');
+ 

@@ -8,8 +8,6 @@ allowBuilds:
   esbuild: true
   protobufjs: true
   sharp: true
-minimumReleaseAgeExclude:
-  - brace-expansion@5.0.8
 overrides:
   '@esbuild-kit/core-utils>esbuild': 0.25.12
   # Expo's CLI declares zod 3, which has no patched release; it only builds plain
@@ -19,17 +17,25 @@ overrides:
   '@xmldom/xmldom@>=0.9.0 <0.9.12': ^0.9.12
   'brace-expansion@<1.1.21': ^1.1.21
   'brace-expansion@>=2.0.0 <2.1.7': ^2.1.7
-  'brace-expansion@>=5.0.0 <5.0.12': ^5.0.12
   'cross-spawn@>=7.0.0 <7.1.1': ^7.1.1
+  # css-select 5 (via react-native-svg) uses named exports from css-what, which
+  # css-what 8 keeps unchanged and Node >=20.19 / Metro support via ESM interop.
+  'css-what@<8.1.0': ^8.1.0
+  # Patched decode-uri-component >=0.5.1 is ESM-only; paired with the query-string@7.1.3 patch below.
+  'decode-uri-component@<=0.5.0': ^0.5.1
   'fast-uri@>=3.0.0 <3.1.9': ^3.1.9
   'form-data@4.0.5': 4.0.6
-  'glob@>=13.0.0 <13.0.7': ^13.0.7
+  # Expo packages declare glob ^13 and use its Promise/sync API, which glob 14 preserves.
+  'glob@>=13.0.0 <14.0.6': ^14.0.6
   'js-yaml@>=4.0.0 <4.3.2': ^4.3.2
   'minimatch@>=7.0.0 <11.0.10': ^11.0.10
   'node-forge@<1.4.3': ^1.4.3
   'postcss@<8.5.23': ^8.5.23
+  'protobufjs@<=7.6.5': ^7.6.6
   'source-map-js@<1.2.2': ^1.2.2
-  'tar@7.5.14': 7.5.21
+  # app-builder-lib uses file-based tar.create/extract (unchanged in tar 8); node-gyp's
+  # streaming extract is adapted to tar 8's `input` option via the node-gyp@12.4.0 patch below.
+  'tar@<8.0.2': ^8.0.2
   'terser@>=5.0.0 <5.51.3': ^5.51.3
   'tinypool@<2.1.2': ^2.1.2
   'tmp@0.2.5': 0.2.7
@@ -38,3 +44,9 @@ overrides:
   # xcode (iOS project editing inside Expo's config plugins) declares uuid 7 and
   # only calls uuid.v4(), which uuid 11 still exports for require().
   'xcode>uuid': ^11.1.1
+patchedDependencies:
+  # tar 8's extract() returns a Promise taking `input` instead of a writable Unpack stream.
+  node-gyp@12.4.0: patches/node-gyp@12.4.0.patch
+  # query-string 7 requires decode-uri-component as CJS, while patched
+  # decode-uri-component >=0.5.1 is ESM with a default export.
+  query-string@7.1.3: patches/query-string@7.1.3.patch
