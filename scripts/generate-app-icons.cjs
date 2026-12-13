@@ -89,33 +89,23 @@ function encodeIcnsRunLength(bytes) {
 
 // Android adaptive icons are two 108dp layers that the launcher masks down to the
 // centre 72dp, and only a 66dp circle is guaranteed visible. The background layer
-// recreates the logo tile's gradient across that visible window, and the
-// foreground keeps the waveform inside the safe circle.
+// matches the flat deep-indigo logo tile, and the foreground keeps the waveform
+// inside the safe circle.
 const androidLayerSize = 1024;
-const androidVisibleInset = androidLayerSize / 6;
 const androidWaveformScale = 0.5;
+const logoTileColor = '#1a1d32';
 
 function renderAndroidBackground() {
-  const size = androidLayerSize;
-  const top = androidVisibleInset;
-  const bottom = size - androidVisibleInset;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}">
-  <defs>
-    <linearGradient id="tile" gradientUnits="userSpaceOnUse" x1="0" y1="${top}" x2="0" y2="${bottom}">
-      <stop offset="0" stop-color="#2e3352"/>
-      <stop offset="0.2" stop-color="#282c44"/>
-      <stop offset="0.55" stop-color="#1c1f31"/>
-      <stop offset="1" stop-color="#161827"/>
-    </linearGradient>
-    <radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="${size / 2}" cy="${top}" r="${size / 2}">
-      <stop offset="0" stop-color="#4a5280" stop-opacity="0.2"/>
-      <stop offset="1" stop-color="#4a5280" stop-opacity="0"/>
-    </radialGradient>
-  </defs>
-  <rect width="${size}" height="${size}" fill="url(#tile)"/>
-  <rect width="${size}" height="${size}" fill="url(#glow)"/>
-</svg>`;
-  return sharp(Buffer.from(svg)).png().toBuffer();
+  return sharp({
+    create: {
+      width: androidLayerSize,
+      height: androidLayerSize,
+      channels: 4,
+      background: logoTileColor,
+    },
+  })
+    .png()
+    .toBuffer();
 }
 
 async function renderTrimmedWaveform(width) {
