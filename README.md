@@ -1,4 +1,10 @@
-# Toph
+<p align="center">
+  <img src="./assets/logo.png" width="96" height="96" alt="Toph logo" />
+</p>
+
+<h1 align="center">Toph</h1>
+
+<p align="center"><code>// it just listens</code></p>
 
 A free, open-source voice-to-text dictation app. Think WisprFlow or Granola,
 but yours to use, modify, and improve.
