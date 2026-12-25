@@ -119,7 +119,7 @@ export async function bootstrap(options: {
 
   await app.whenReady();
 
-  if (process.platform === 'darwin') {
+  if (process.platform === 'darwin' && !app.isPackaged) {
     app.dock?.setIcon(macAppIconPath);
   }
   if (process.platform === 'linux') {

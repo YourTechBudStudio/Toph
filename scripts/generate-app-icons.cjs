@@ -16,6 +16,7 @@ const icoSizes = [16, 24, 32, 48, 64, 128, 256];
 // set as-is. A single PNG would only ship one size.
 const linuxIconSizes = [16, 24, 32, 48, 64, 128, 256, 512];
 const linuxIconDir = path.join(outputDir, 'linux');
+const macIconComposerDir = path.join(outputDir, 'icon.icon');
 const macIconArtworkScale = 832 / 1024;
 const icnsRepresentations = [
   // macOS misreads PNG payloads in the 16px and 32px @1x slots (icp4/icp5),
@@ -94,6 +95,56 @@ function encodeIcnsRunLength(bytes) {
 const androidLayerSize = 1024;
 const androidWaveformScale = 0.5;
 const logoTileColor = '#1a1d32';
+
+function hexToIconComposerSrgb(hex) {
+  const normalized = hex.replace(/^#/, '');
+  const red = parseInt(normalized.slice(0, 2), 16) / 255;
+  const green = parseInt(normalized.slice(2, 4), 16) / 255;
+  const blue = parseInt(normalized.slice(4, 6), 16) / 255;
+  return `srgb:${red.toFixed(5)},${green.toFixed(5)},${blue.toFixed(5)},1.00000`;
+}
+
+async function generateMacIconComposerBundle() {
+  const iconAssetsDir = path.join(macIconComposerDir, 'Assets');
+  await fs.rm(macIconComposerDir, { recursive: true, force: true });
+  await fs.mkdir(iconAssetsDir, { recursive: true });
+
+  await fs.copyFile(waveformSourcePath, path.join(iconAssetsDir, 'waveform.png'));
+
+  const iconManifest = {
+    fill: {
+      solid: hexToIconComposerSrgb(logoTileColor),
+    },
+    groups: [
+      {
+        layers: [
+          {
+            glass: true,
+            'image-name': 'waveform.png',
+            name: 'waveform',
+          },
+        ],
+        shadow: {
+          kind: 'neutral',
+          opacity: 0.5,
+        },
+        translucency: {
+          enabled: true,
+          value: 0.5,
+        },
+      },
+    ],
+    'supported-platforms': {
+      squares: ['macOS'],
+    },
+  };
+
+  await fs.writeFile(
+    path.join(macIconComposerDir, 'icon.json'),
+    `${JSON.stringify(iconManifest, null, 2)}\n`,
+  );
+  console.log('Generated icon.icon');
+}
 
 function renderAndroidBackground() {
   return sharp({
@@ -247,6 +298,8 @@ async function main() {
 
   await fs.writeFile(path.join(outputDir, 'icon.icns'), encodeIcns(macImages));
   console.log('Generated icon.icns');
+
+  await generateMacIconComposerBundle();
 
   await generateAndroidIcons();
 }

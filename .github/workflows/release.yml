@@ -12,7 +12,8 @@ jobs:
   build-macos:
     name: Build signed macOS artifacts
     if: github.event_name == 'release' || github.ref == 'refs/heads/master'
-    runs-on: macos-15
+    # Requires Xcode 26+ actool so electron-builder can compile icon.icon into Assets.car.
+    runs-on: macos-26
     environment: Production
 
     steps:

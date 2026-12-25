@@ -1,7 +1,31 @@
-const { chmod, rm, rename, writeFile } = require('node:fs/promises');
-const { join } = require('node:path');
+const { chmod, copyFile, rm, rename, writeFile } = require('node:fs/promises');
+const { join, resolve } = require('node:path');
+
+const macFallbackIcnsPath = resolve(
+  __dirname,
+  '..',
+  '..',
+  '..',
+  'assets',
+  'app-icons',
+  'icon.icns',
+);
 
 module.exports = async function afterPack(context) {
+  if (context.electronPlatformName === 'darwin') {
+    // electron-builder replaces Contents/Resources/icon.icns with actool's
+    // reduced 4-slot (up to 256px) fallback when mac.icon is an .icon bundle.
+    // Restore our full 10-representation (16px–1024px) icon.icns before signing
+    // so macOS 13–15 keep full-resolution fallback icons.
+    const appBundlePath = join(
+      context.appOutDir,
+      `${context.packager.appInfo.productFilename}.app`,
+    );
+    const targetIcnsPath = join(appBundlePath, 'Contents', 'Resources', 'icon.icns');
+    await copyFile(macFallbackIcnsPath, targetIcnsPath);
+    return;
+  }
+
   if (context.electronPlatformName !== 'linux') {
     return;
   }

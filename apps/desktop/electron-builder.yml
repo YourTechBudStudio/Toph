@@ -24,7 +24,7 @@ asarUnpack:
 mac:
   category: public.app-category.productivity
   hardenedRuntime: true
-  icon: icon.icns
+  icon: icon.icon
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.inherit.plist
   notarize: true
