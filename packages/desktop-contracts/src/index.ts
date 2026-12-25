@@ -60,10 +60,11 @@ export const DESKTOP_CAPTURE_IPC_CHANNELS = {
   error: 'toph:capture:error',
 } as const;
 
-// Shared because the main process owns the transparent Electron window while
-// the renderer owns the visible overlay geometry and requests runtime resizes.
+// The overlay window's resting size, shared because the main process creates the window while the
+// renderer resizes it. It fits every ordinary dictation status, so the window stays still while the
+// pill animates. Keep it tight: an active overlay takes clicks across the whole window.
 export const OVERLAY_WINDOW_GEOMETRY = {
-  width: 400,
+  width: 300,
   height: 80,
 } as const;
 

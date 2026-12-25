@@ -1,67 +1,119 @@
 import { RefreshCcw } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import {
-  OVERLAY_WINDOW_GEOMETRY,
   SYSTEM_DEFAULT_AUDIO_DEVICE_ID,
+  type ActiveInputDeviceFallback,
   type DesktopApi,
+  type DictationPhase,
+  type OverlaySize,
 } from '@toph/desktop-contracts';
 
 import { useDesktopState } from '../hooks/use-desktop-state';
+import { useElementSize } from '../hooks/use-element-size';
+import { useLingeringValue } from '../hooks/use-lingering-value';
 import { useOverlaySounds } from '../hooks/use-overlay-sounds';
+import { pillTransitionMs, useOverlayPillSize } from './use-overlay-pill-size';
 
-// Renderer-owned visual dimensions. The main process resizes the transparent
-// Electron window around this measured pill while keeping its height stable.
-const overlayRendererGeometry = {
-  bottomInset: 8,
-  pill: {
-    idle: {
-      width: 72,
-      height: 8,
-    },
-    active: {
-      minWidth: 164,
-      height: 44,
-    },
-    inputFallback: {
-      maxWidth: 512,
-      height: 64,
-    },
-  },
-  windowPaddingX: 16,
-  content: {
-    paddingX: 16,
-    gap: 12,
-    activitySlotSize: 20,
-    cancelButtonSize: 24,
-  },
-} as const;
-
-const overlayGeometryStyle = {
-  '--overlay-bottom-inset': `${overlayRendererGeometry.bottomInset}px`,
-  '--overlay-idle-width': `${overlayRendererGeometry.pill.idle.width}px`,
-  '--overlay-idle-height': `${overlayRendererGeometry.pill.idle.height}px`,
-  '--overlay-active-min-width': `${overlayRendererGeometry.pill.active.minWidth}px`,
-  '--overlay-active-height': `${overlayRendererGeometry.pill.active.height}px`,
-  '--overlay-input-fallback-max-width': `${overlayRendererGeometry.pill.inputFallback.maxWidth}px`,
-  '--overlay-input-fallback-height': `${overlayRendererGeometry.pill.inputFallback.height}px`,
-  '--overlay-content-padding-x': `${overlayRendererGeometry.content.paddingX}px`,
-  '--overlay-content-gap': `${overlayRendererGeometry.content.gap}px`,
-  '--overlay-activity-slot-size': `${overlayRendererGeometry.content.activitySlotSize}px`,
-  '--overlay-cancel-button-size': `${overlayRendererGeometry.content.cancelButtonSize}px`,
-} as CSSProperties;
-
-const ruleSwitcherShellTransitionMs = 520;
-const initialRuleSwitcherHeight = 80;
+// The pill is always given an exact size, because CSS cannot animate to or from a content-based one.
+const pillBorder = 2;
+const idlePillSize: OverlaySize = { width: 72, height: 8 };
 
 type RuleSwitcherVisibleMode = 'selecting' | 'selected' | 'disabled';
-type RuleSwitcherPresentationMode = RuleSwitcherVisibleMode | 'closing' | 'idle';
 type PendingRuleSelection = {
   rulePresetId: string;
   previousActiveRulePresetId: string | null;
 };
+type OverlayStatusKind = 'failed' | 'copied' | 'inputFallback' | 'audioNotice' | 'plain';
+type OverlayStatus = {
+  kind: OverlayStatusKind;
+  phase: DictationPhase;
+  text: string;
+  /** Second line, shown only for `inputFallback`. */
+  inputLabel: string | null;
+  retryableSessionId: string | null;
+};
 
-function resolveRuleSwitcherWidth(ruleCount: number, mode: 'idle' | RuleSwitcherVisibleMode) {
+const statusTextByPhase: Record<DictationPhase, string> = {
+  idle: 'Working...',
+  listening: 'Listening...',
+  transcribing: 'Transcribing...',
+  polishing: 'Polishing...',
+  copied: 'Transcription copied',
+  no_speech: 'No speech detected',
+  cancelled: 'Cancelled',
+  failed: 'Failed',
+};
+
+// Radii are finite because `rounded-full` is infinite, which cannot ease into the rule switcher's.
+const statusPillByKind: Record<
+  OverlayStatusKind,
+  { minWidth: number; height: number; className: string }
+> = {
+  failed: {
+    minWidth: 164,
+    height: 44,
+    className: 'rounded-[22px] border-accent-red/36 bg-[rgba(63,32,45,0.96)]',
+  },
+  copied: {
+    minWidth: 164,
+    height: 44,
+    className: 'rounded-[22px] border-accent-green/28 bg-canvas/95',
+  },
+  inputFallback: {
+    minWidth: 164,
+    height: 64,
+    className: 'rounded-[28px] border-accent-amber/28 bg-canvas/95',
+  },
+  audioNotice: {
+    minWidth: 320,
+    height: 44,
+    className: 'rounded-[22px] border-accent-amber/28 bg-canvas/95',
+  },
+  plain: {
+    minWidth: 164,
+    height: 44,
+    className: 'rounded-[22px] border-white/8 bg-canvas/95',
+  },
+};
+const maxStatusPillWidth = 512;
+
+/**
+ * The one place that decides which status the pill shows. A dictation's result outranks a device
+ * notice; everything visual follows from the returned `kind`.
+ */
+function resolveOverlayStatus({
+  phase,
+  inputFallback,
+  audioFallbackNotice,
+  retryableSessionId,
+}: {
+  phase: DictationPhase;
+  inputFallback: ActiveInputDeviceFallback | null;
+  audioFallbackNotice: string | null;
+  retryableSessionId: string | null;
+}): OverlayStatus | null {
+  const base = { phase, text: statusTextByPhase[phase], inputLabel: null, retryableSessionId };
+  if (phase === 'failed' || phase === 'copied') {
+    return { ...base, kind: phase };
+  }
+
+  if (phase === 'listening' && inputFallback) {
+    return {
+      ...base,
+      kind: 'inputFallback',
+      inputLabel: inputFallback.defaultLabel ?? 'System Default Microphone',
+    };
+  }
+
+  if (audioFallbackNotice) {
+    return { ...base, kind: 'audioNotice', text: audioFallbackNotice };
+  }
+
+  return phase === 'idle' ? null : { ...base, kind: 'plain' };
+}
+
+function resolveRuleSwitcherWidth(ruleCount: number, mode: RuleSwitcherVisibleMode) {
   // Do not use viewport units here: the viewport is the current Electron overlay
   // window, so vw-based sizing can trap the selector at the old pill width.
   if (mode === 'selected') {
@@ -72,8 +124,27 @@ function resolveRuleSwitcherWidth(ruleCount: number, mode: 'idle' | RuleSwitcher
     return 440;
   }
 
-  const selectorWidth = ruleCount <= 1 ? 300 : ruleCount <= 2 ? 500 : ruleCount <= 4 ? 720 : 840;
-  return selectorWidth;
+  return ruleCount <= 1 ? 300 : ruleCount <= 2 ? 500 : ruleCount <= 4 ? 720 : 840;
+}
+
+function resolveStatusPillSize(kind: OverlayStatusKind, contentWidth: number): OverlaySize {
+  const { minWidth, height } = statusPillByKind[kind];
+  return {
+    width: Math.min(maxStatusPillWidth, Math.max(minWidth, contentWidth + pillBorder)),
+    height,
+  };
+}
+
+function resolvePillClass(status: OverlayStatus | null, ruleSwitcherOpen: boolean) {
+  if (ruleSwitcherOpen) {
+    return 'rounded-[28px] border-white/8 bg-canvas/98 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]';
+  }
+
+  if (!status) {
+    return 'rounded-[22px] border-white/8 bg-canvas shadow-[0_4px_12px_rgba(0,0,0,0.2)]';
+  }
+
+  return `shadow-[0_8px_24px_rgba(0,0,0,0.3)] ${statusPillByKind[status.kind].className}`;
 }
 
 export function OverlayApp({
@@ -83,19 +154,13 @@ export function OverlayApp({
   client: DesktopApi;
   soundsEnabled?: boolean;
 }) {
-  const pillRef = useRef<HTMLElement>(null);
-  const ruleSwitcherContentRef = useRef<HTMLDivElement>(null);
-  const lastRuleSwitcherWidthRef = useRef(440);
-  const lastRuleSwitcherHeightRef = useRef(initialRuleSwitcherHeight);
-  const lastVisibleRuleSwitcherModeRef = useRef<RuleSwitcherVisibleMode>('selecting');
-  const [ruleSwitcherPresentationMode, setRuleSwitcherPresentationMode] =
-    useState<RuleSwitcherPresentationMode>('idle');
-  const [ruleSwitcherHeight, setRuleSwitcherHeight] = useState(initialRuleSwitcherHeight);
   const [pendingRuleSelection, setPendingRuleSelection] = useState<PendingRuleSelection | null>(
     null,
   );
   const [audioFallbackNotice, setAudioFallbackNotice] = useState<string | null>(null);
   const [retryingFailureSessionId, setRetryingFailureSessionId] = useState<string | null>(null);
+  const [statusRef, statusContentSize] = useElementSize();
+  const [ruleSwitcherRef, ruleSwitcherContentSize] = useElementSize();
   const state = useDesktopState(client);
   const showAudioFallback = useCallback((device: { label: string | null }) => {
     setAudioFallbackNotice(
@@ -112,59 +177,46 @@ export function OverlayApp({
     showAudioFallback,
   );
 
-  const phase = state?.phase || 'idle';
-  const ruleSwitcherMode = state?.ruleSwitcher.mode ?? 'idle';
-  const isIdle = phase === 'idle';
-  const ruleSwitcherVisible = ruleSwitcherPresentationMode !== 'idle';
-  const ruleSwitcherClosing = ruleSwitcherPresentationMode === 'closing';
-  const ruleSwitcherExpanded = ruleSwitcherVisible && !ruleSwitcherClosing;
-  const ruleSwitcherSelecting = ruleSwitcherMode === 'selecting';
-  const listening = phase === 'listening';
-  const transcribing = phase === 'transcribing';
-  const polishing = phase === 'polishing';
-  const copied = phase === 'copied';
-  const noSpeech = phase === 'no_speech';
-  const cancelled = phase === 'cancelled';
-  const failed = phase === 'failed';
-  const retryableFailureSessionId =
-    failed && state?.activeFailure?.canRetry ? state.activeFailure.sessionId : null;
-  const activeInputFallback =
-    listening && !ruleSwitcherVisible ? (state?.activeInputDeviceFallback ?? null) : null;
+  const phase = state?.phase ?? 'idle';
   const activeDictationVisible = phase !== 'idle';
-  const activeRulePresetId = state?.settings.polish.rulePresetId ?? null;
-  const renderedActiveRulePresetId = pendingRuleSelection
-    ? pendingRuleSelection.previousActiveRulePresetId
-    : activeRulePresetId;
+  const retryableFailureSessionId =
+    phase === 'failed' && state?.activeFailure?.canRetry ? state.activeFailure.sessionId : null;
+  const status = resolveOverlayStatus({
+    phase,
+    inputFallback: state?.activeInputDeviceFallback ?? null,
+    audioFallbackNotice,
+    retryableSessionId: retryableFailureSessionId,
+  });
+  const renderedStatus = useLingeringValue(status, pillTransitionMs);
+
+  const ruleSwitcherMode = state?.ruleSwitcher.mode ?? 'idle';
+  const ruleSwitcherOpen = ruleSwitcherMode !== 'idle';
+  const ruleSwitcherSelecting = ruleSwitcherMode === 'selecting';
   const rulePresets = state?.polish.rulePresets ?? [];
-  const liveRuleSwitcherWidth = resolveRuleSwitcherWidth(rulePresets.length, ruleSwitcherMode);
-  if (ruleSwitcherMode !== 'idle') {
-    lastRuleSwitcherWidthRef.current = liveRuleSwitcherWidth;
-    lastVisibleRuleSwitcherModeRef.current = ruleSwitcherMode;
+  const activeRulePresetId = state?.settings.polish.rulePresetId ?? null;
+  const renderedRuleSwitcher = useLingeringValue(
+    ruleSwitcherMode === 'idle'
+      ? null
+      : {
+          mode: ruleSwitcherMode,
+          width: resolveRuleSwitcherWidth(rulePresets.length, ruleSwitcherMode),
+          selectedRulePresetId: state?.ruleSwitcher.selectedRulePresetId ?? null,
+          message: state?.ruleSwitcher.message ?? null,
+        },
+    pillTransitionMs,
+  );
+
+  let targetPillSize: OverlaySize | null = idlePillSize;
+  if (ruleSwitcherOpen && renderedRuleSwitcher) {
+    targetPillSize = ruleSwitcherContentSize && {
+      width: renderedRuleSwitcher.width,
+      height: ruleSwitcherContentSize.height + pillBorder,
+    };
+  } else if (status) {
+    targetPillSize =
+      statusContentSize && resolveStatusPillSize(status.kind, statusContentSize.width);
   }
-  const ruleSwitcherWidth =
-    ruleSwitcherMode === 'idle' && ruleSwitcherPresentationMode !== 'idle'
-      ? lastRuleSwitcherWidthRef.current
-      : liveRuleSwitcherWidth;
-  const renderedRuleSwitcherContentMode: RuleSwitcherVisibleMode = ruleSwitcherClosing
-    ? lastVisibleRuleSwitcherModeRef.current
-    : ruleSwitcherPresentationMode === 'idle'
-      ? 'selecting'
-      : ruleSwitcherPresentationMode;
-  const animateRuleSwitcherContentEnter =
-    !ruleSwitcherClosing && renderedRuleSwitcherContentMode === 'selecting';
-  const pillVisualClass = failed
-    ? 'h-(--overlay-active-height) min-w-(--overlay-active-min-width) rounded-full border-accent-red/36 bg-[rgba(63,32,45,0.96)] shadow-[0_8px_24px_rgba(0,0,0,0.3)]'
-    : copied
-      ? 'h-(--overlay-active-height) min-w-(--overlay-active-min-width) rounded-full border-accent-green/28 bg-canvas/95 shadow-[0_8px_24px_rgba(0,0,0,0.3)]'
-      : activeInputFallback
-        ? 'h-(--overlay-input-fallback-height) w-fit max-w-(--overlay-input-fallback-max-width) rounded-[28px] border-accent-amber/28 bg-canvas/95 shadow-[0_8px_24px_rgba(0,0,0,0.3)]'
-        : audioFallbackNotice
-          ? 'h-(--overlay-active-height) min-w-80 rounded-full border-accent-amber/28 bg-canvas/95 shadow-[0_8px_24px_rgba(0,0,0,0.3)]'
-          : ruleSwitcherExpanded
-            ? 'h-(--rule-switcher-height) w-(--rule-switcher-width) rounded-[28px] border-white/8 bg-canvas/98 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]'
-            : isIdle
-              ? 'h-(--overlay-idle-height) w-(--overlay-idle-width) rounded-full border-white/8 bg-canvas shadow-[0_4px_12px_rgba(0,0,0,0.2)]'
-              : 'h-(--overlay-active-height) min-w-(--overlay-active-min-width) rounded-full border-white/8 bg-canvas/95 shadow-[0_8px_24px_rgba(0,0,0,0.3)]';
+  const pillSize = useOverlayPillSize(client, idlePillSize, targetPillSize);
 
   useEffect(() => {
     if (!audioFallbackNotice) {
@@ -181,91 +233,11 @@ export function OverlayApp({
 
   useEffect(() => {
     if (ruleSwitcherMode !== 'idle') {
-      setRuleSwitcherPresentationMode(ruleSwitcherMode);
-      return;
-    }
-
-    setRuleSwitcherPresentationMode((current) => {
-      if (current === 'idle') {
-        return 'idle';
-      }
-
-      return 'closing';
-    });
-  }, [ruleSwitcherMode]);
-
-  useEffect(() => {
-    if (ruleSwitcherMode !== 'idle') {
       return;
     }
 
     setPendingRuleSelection(null);
   }, [ruleSwitcherMode]);
-
-  useEffect(() => {
-    if (ruleSwitcherPresentationMode !== 'closing') {
-      return;
-    }
-
-    const timer = setTimeout(() => {
-      setRuleSwitcherPresentationMode((current) => (current === 'closing' ? 'idle' : current));
-    }, ruleSwitcherShellTransitionMs);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [ruleSwitcherPresentationMode]);
-
-  useEffect(() => {
-    const pill = pillRef.current;
-    if (!pill) {
-      return;
-    }
-
-    let lastWidth = 0;
-    let lastHeight = 0;
-    const resizeOverlay = () => {
-      const bounds = pill.getBoundingClientRect();
-      const ruleSwitcherContent = ruleSwitcherContentRef.current;
-      if (ruleSwitcherExpanded && ruleSwitcherContent) {
-        const nextRuleSwitcherHeight = Math.ceil(ruleSwitcherContent.scrollHeight);
-        lastRuleSwitcherHeightRef.current = nextRuleSwitcherHeight;
-        setRuleSwitcherHeight((current) =>
-          current === nextRuleSwitcherHeight ? current : nextRuleSwitcherHeight,
-        );
-      }
-
-      const width = Math.ceil(bounds.width + overlayRendererGeometry.windowPaddingX * 2);
-      const height = ruleSwitcherVisible
-        ? Math.ceil(bounds.height + overlayRendererGeometry.bottomInset + 16)
-        : OVERLAY_WINDOW_GEOMETRY.height;
-      if (width === lastWidth && height === lastHeight) {
-        return;
-      }
-
-      lastWidth = width;
-      lastHeight = height;
-      void client.resizeOverlay({ width, height }).catch((error: unknown) => {
-        console.error('Toph could not resize the overlay window.', error);
-      });
-    };
-
-    resizeOverlay();
-    const observer = new ResizeObserver(resizeOverlay);
-    observer.observe(pill);
-    return () => {
-      observer.disconnect();
-    };
-  }, [
-    client,
-    phase,
-    activeInputFallback,
-    audioFallbackNotice,
-    ruleSwitcherVisible,
-    ruleSwitcherExpanded,
-    rulePresets.length,
-    ruleSwitcherPresentationMode,
-    ruleSwitcherWidth,
-  ]);
 
   const cancelCapture = () => {
     void client.cancelCapture().catch((error: unknown) => {
@@ -350,126 +322,157 @@ export function OverlayApp({
     selectRulePreset,
   ]);
 
+  const collapsed = !status && !ruleSwitcherOpen;
+
   return (
     <main
-      className="flex h-screen w-screen flex-col items-center justify-end pb-(--overlay-bottom-inset)"
-      style={
-        {
-          ...overlayGeometryStyle,
-          '--rule-switcher-width': `${ruleSwitcherWidth}px`,
-          '--rule-switcher-height': `${ruleSwitcherClosing ? lastRuleSwitcherHeightRef.current : ruleSwitcherHeight}px`,
-        } as CSSProperties
-      }
-      aria-label={isIdle && !ruleSwitcherVisible ? 'Toph ready' : 'Toph active'}
+      className="flex h-screen w-screen flex-col items-center justify-end pb-2"
+      aria-label={collapsed ? 'Toph ready' : 'Toph active'}
     >
       {/* The Electron overlay window sits flush to the screen bottom; keep the
       visible pill bottom-anchored so active growth expands upward. */}
       <section
-        ref={pillRef}
-        className={`flex items-center justify-center overflow-hidden border backdrop-blur-xl transition-all duration-520 ease-[cubic-bezier(0.16,1,0.3,1)] ${pillVisualClass}`}
-        aria-hidden={isIdle && !ruleSwitcherVisible}
+        className={`grid shrink-0 place-content-center place-items-center overflow-hidden border transition-[width,height,border-radius,border-color,background-color,box-shadow] ease-[cubic-bezier(0.16,1,0.3,1)] ${resolvePillClass(status, ruleSwitcherOpen)}`}
+        style={{ ...pillSize, transitionDuration: `${pillTransitionMs}ms` }}
+        aria-hidden={collapsed}
       >
-        {ruleSwitcherVisible ? (
+        {renderedStatus ? (
           <div
-            ref={ruleSwitcherContentRef}
-            key={renderedRuleSwitcherContentMode}
-            className={`${animateRuleSwitcherContentEnter ? 'animate-rule-switcher-content-enter [animation-delay:120ms]' : ''} transition-[opacity,transform] duration-150 ease-out ${ruleSwitcherClosing ? 'opacity-0 translate-y-1 scale-[0.985]' : 'opacity-100 translate-y-0 scale-100'}`}
+            ref={statusRef}
+            inert={!status || ruleSwitcherOpen}
+            className={`col-start-1 row-start-1 w-max max-w-127.5 transition-[opacity,visibility] duration-200 ease-out starting:opacity-0 ${status && !ruleSwitcherOpen ? 'visible opacity-100 delay-150' : 'invisible opacity-0 delay-0'}`}
           >
-            <RuleSwitcherContent
-              mode={renderedRuleSwitcherContentMode}
-              rulePresets={rulePresets}
-              activeRulePresetId={renderedActiveRulePresetId}
-              pendingRulePresetId={pendingRuleSelection?.rulePresetId ?? null}
-              selectedRulePresetId={state?.ruleSwitcher.selectedRulePresetId ?? null}
-              message={state?.ruleSwitcher.message ?? null}
-              onSelect={selectRulePreset}
-              onClose={closeRuleSwitcher}
+            <OverlayStatusContent
+              status={renderedStatus}
+              retrying={
+                renderedStatus.retryableSessionId !== null &&
+                retryingFailureSessionId === renderedStatus.retryableSessionId
+              }
+              onRetry={retryFailedSession}
+              onDismiss={cancelCapture}
             />
           </div>
-        ) : (
+        ) : null}
+        {renderedRuleSwitcher ? (
           <div
-            className={`flex h-full items-center gap-(--overlay-content-gap) transition-[opacity,visibility] duration-200 ease-out ${activeInputFallback ? 'min-w-0 max-w-full pl-5.5 pr-4.5' : 'px-(--overlay-content-padding-x)'} ${isIdle && !audioFallbackNotice && !activeInputFallback ? 'invisible opacity-0 delay-0' : 'visible opacity-100 delay-150'}`}
+            ref={ruleSwitcherRef}
+            key={renderedRuleSwitcher.mode}
+            inert={!ruleSwitcherOpen}
+            style={{ width: renderedRuleSwitcher.width }}
+            className={`col-start-1 row-start-1 transition-[opacity,translate,scale] duration-150 ease-out starting:opacity-0 ${ruleSwitcherOpen ? 'opacity-100 translate-y-0 scale-100' : 'opacity-0 translate-y-1 scale-[0.985]'}`}
           >
+            {/* A separate element, because an entrance animation overrides the fade-out above. */}
             <div
-              className={`flex size-(--overlay-activity-slot-size) shrink-0 items-center justify-center ${activeInputFallback ? 'mr-1' : ''}`}
+              className={
+                renderedRuleSwitcher.mode === 'selecting'
+                  ? 'animate-rule-switcher-content-enter [animation-delay:120ms]'
+                  : undefined
+              }
             >
-              {activeInputFallback ? (
-                <ListeningWave />
-              ) : audioFallbackNotice ? (
-                <span className="size-3.5 rounded-full bg-accent-amber" />
-              ) : failed ? (
-                <span className="size-3.5 rounded-full bg-accent-red" />
-              ) : copied ? (
-                <span className="size-3.5 rounded-full bg-accent-green" />
-              ) : noSpeech || cancelled ? (
-                <span className="size-3.5 rounded-full bg-accent-amber" />
-              ) : listening ? (
-                <ListeningWave />
-              ) : (
-                <span className="size-4 animate-spin-ring rounded-full border-2 border-text-tertiary/20 border-t-text-primary" />
-              )}
+              <RuleSwitcherContent
+                mode={renderedRuleSwitcher.mode}
+                rulePresets={rulePresets}
+                activeRulePresetId={
+                  pendingRuleSelection
+                    ? pendingRuleSelection.previousActiveRulePresetId
+                    : activeRulePresetId
+                }
+                pendingRulePresetId={pendingRuleSelection?.rulePresetId ?? null}
+                selectedRulePresetId={renderedRuleSwitcher.selectedRulePresetId}
+                message={renderedRuleSwitcher.message}
+                onSelect={selectRulePreset}
+                onClose={closeRuleSwitcher}
+              />
             </div>
-
-            {activeInputFallback ? (
-              <div className="min-w-0 flex-1 text-left">
-                <h2 className="m-0 text-xs font-medium tracking-tight whitespace-nowrap text-text-secondary">
-                  Listening...
-                </h2>
-                <p className="m-0 mt-0.5 flex min-w-0 items-center gap-2 text-sm leading-tight tracking-tight whitespace-nowrap">
-                  <span className="size-1.5 shrink-0 rounded-full bg-accent-amber shadow-[0_0_0_4px_rgba(245,169,127,0.12)]" />
-                  <span className="shrink-0 font-semibold text-accent-amber">
-                    Using default input
-                  </span>
-                  <span className="truncate font-medium text-text-secondary">
-                    {activeInputFallback.defaultLabel ?? 'System Default Microphone'}
-                  </span>
-                </p>
-              </div>
-            ) : (
-              <h2 className="m-0 text-left text-[0.92rem] font-medium tracking-tight whitespace-nowrap text-text-primary">
-                {failed
-                  ? 'Failed'
-                  : copied
-                    ? 'Transcription copied'
-                    : audioFallbackNotice
-                      ? audioFallbackNotice
-                      : noSpeech
-                        ? 'No speech detected'
-                        : cancelled
-                          ? 'Cancelled'
-                          : listening
-                            ? 'Listening...'
-                            : polishing
-                              ? 'Polishing...'
-                              : transcribing
-                                ? 'Transcribing...'
-                                : 'Working...'}
-              </h2>
-            )}
-
-            {!isIdle ? (
-              <>
-                {retryableFailureSessionId ? (
-                  <OverlayRetryButton
-                    aria-label="Retry this session"
-                    onClick={retryFailedSession}
-                    retrying={retryingFailureSessionId === retryableFailureSessionId}
-                    className="size-(--overlay-cancel-button-size)"
-                  />
-                ) : null}
-                <OverlayCloseButton
-                  aria-label={
-                    listening || transcribing || polishing ? 'Cancel dictation' : 'Dismiss status'
-                  }
-                  onClick={cancelCapture}
-                  className="size-(--overlay-cancel-button-size) text-[1.05rem]"
-                />
-              </>
-            ) : null}
           </div>
-        )}
+        ) : null}
       </section>
     </main>
+  );
+}
+
+function OverlayStatusContent({
+  status,
+  retrying,
+  onRetry,
+  onDismiss,
+}: {
+  status: OverlayStatus;
+  retrying: boolean;
+  onRetry: () => void;
+  onDismiss: () => void;
+}) {
+  const { kind, phase, text, inputLabel, retryableSessionId } = status;
+  const twoLine = kind === 'inputFallback';
+
+  return (
+    <div className={`flex items-center gap-3 ${twoLine ? 'pr-4.5 pl-5.5' : 'px-4'}`}>
+      <div className={`flex size-5 shrink-0 items-center justify-center ${twoLine ? 'mr-1' : ''}`}>
+        <OverlayStatusIndicator status={status} />
+      </div>
+
+      {twoLine ? (
+        <div className="min-w-0 flex-1 text-left">
+          <h2 className="m-0 text-xs font-medium tracking-tight whitespace-nowrap text-text-secondary">
+            {text}
+          </h2>
+          <p className="m-0 mt-0.5 flex min-w-0 items-center gap-2 text-sm leading-tight tracking-tight whitespace-nowrap">
+            <span className="size-1.5 shrink-0 rounded-full bg-accent-amber shadow-[0_0_0_4px_rgba(245,169,127,0.12)]" />
+            <span className="shrink-0 font-semibold text-accent-amber">Using default input</span>
+            <span className="truncate font-medium text-text-secondary">{inputLabel}</span>
+          </p>
+        </div>
+      ) : (
+        <h2 className="m-0 min-w-0 truncate text-left text-[0.92rem] font-medium tracking-tight text-text-primary">
+          {text}
+        </h2>
+      )}
+
+      {phase !== 'idle' ? (
+        <>
+          {retryableSessionId ? (
+            <OverlayRetryButton
+              aria-label="Retry this session"
+              onClick={onRetry}
+              retrying={retrying}
+              className="size-6"
+            />
+          ) : null}
+          <OverlayCloseButton
+            aria-label={
+              phase === 'listening' || phase === 'transcribing' || phase === 'polishing'
+                ? 'Cancel dictation'
+                : 'Dismiss status'
+            }
+            onClick={onDismiss}
+            className="size-6 text-[1.05rem]"
+          />
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function OverlayStatusIndicator({ status }: { status: OverlayStatus }) {
+  const { kind, phase } = status;
+  if (kind === 'failed') {
+    return <span className="size-3.5 rounded-full bg-accent-red" />;
+  }
+
+  if (kind === 'copied') {
+    return <span className="size-3.5 rounded-full bg-accent-green" />;
+  }
+
+  if (kind === 'audioNotice' || phase === 'no_speech' || phase === 'cancelled') {
+    return <span className="size-3.5 rounded-full bg-accent-amber" />;
+  }
+
+  if (phase === 'listening') {
+    return <ListeningWave />;
+  }
+
+  return (
+    <span className="size-4 animate-spin-ring rounded-full border-2 border-text-tertiary/20 border-t-text-primary" />
   );
 }
 
@@ -550,7 +553,7 @@ function RuleSwitcherContent({
 }) {
   if (mode === 'disabled') {
     return (
-      <div className="grid w-(--rule-switcher-width) gap-1 px-5 py-4 text-center">
+      <div className="grid gap-1 px-5 py-4 text-center">
         <h2 className="m-0 font-display text-base font-semibold tracking-[-0.02em] text-accent-amber">
           Polishing is disabled
         </h2>
@@ -567,7 +570,7 @@ function RuleSwitcherContent({
   if (mode === 'selected') {
     const selected = rulePresets.find((preset) => preset.id === selectedRulePresetId);
     return (
-      <div className="flex w-(--rule-switcher-width) items-center justify-center gap-3 px-5 py-4">
+      <div className="flex items-center justify-center gap-3 px-5 py-4">
         <span className="flex size-9 items-center justify-center rounded-full bg-accent-green/14 text-accent-green">
           ✓
         </span>
@@ -584,7 +587,7 @@ function RuleSwitcherContent({
   }
 
   return (
-    <div className="w-(--rule-switcher-width) px-5 py-4">
+    <div className="px-5 py-4">
       <div className="mb-3 flex items-end justify-between gap-4">
         <div>
           <h2 className="m-0 font-display text-base font-semibold tracking-[-0.02em] text-text-primary">

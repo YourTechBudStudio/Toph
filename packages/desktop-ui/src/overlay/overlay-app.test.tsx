@@ -1,10 +1,15 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeAll, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, vi } from 'vitest';
 
 import type { AppState, DesktopApi } from '@toph/desktop-contracts';
 
+import { playSoundEvent } from '../hooks/use-audio-devices';
 import { createStaticDesktopApiStub } from '../test-support/desktop-api-stub';
 import { OverlayApp } from './overlay-app';
+
+vi.mock('../hooks/use-audio-devices', () => ({
+  playSoundEvent: vi.fn<typeof playSoundEvent>(),
+}));
 
 const baseState: AppState = {
   app: {
@@ -154,6 +159,37 @@ function createClient(state: AppState, overrides: Partial<DesktopApi> = {}): Des
   return createStaticDesktopApiStub(state, overrides);
 }
 
+function mockContentSize(size: { width: number; height: number }) {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(size.width);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(size.height);
+}
+
+function readPillSize(overlay: HTMLElement) {
+  const { width, height } = overlay.querySelector('section')!.style;
+  return { width, height };
+}
+
+/** A client whose state the test changes over time, as the main process does. */
+function createLiveClient(initial: AppState, overrides: Partial<DesktopApi> = {}) {
+  let publish: (state: AppState) => void = () => {};
+  const client = createClient(initial, {
+    subscribeState: (listener) => {
+      publish = listener;
+      listener(initial);
+      return () => {};
+    },
+    ...overrides,
+  });
+  return {
+    client,
+    publish: async (state: AppState) => {
+      await act(async () => {
+        publish(state);
+      });
+    },
+  };
+}
+
 describe('OverlayApp', () => {
   it('renders the idle ready indicator', async () => {
     render(
@@ -272,37 +308,9 @@ describe('OverlayApp', () => {
   });
 
   it('sizes the rule switcher from content instead of the current overlay viewport', async () => {
+    mockContentSize({ width: 840, height: 166 });
     const selectRuleSwitcherPreset = vi.fn<DesktopApi['selectRuleSwitcherPreset']>(async () => {});
     const resizeOverlay = vi.fn<DesktopApi['resizeOverlay']>(async () => {});
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(
-      function (this: HTMLElement) {
-        if (this.tagName === 'SECTION') {
-          return {
-            x: 0,
-            y: 0,
-            width: 840,
-            height: 168,
-            top: 0,
-            right: 840,
-            bottom: 168,
-            left: 0,
-            toJSON: () => ({}),
-          };
-        }
-
-        return {
-          x: 0,
-          y: 0,
-          width: 0,
-          height: 0,
-          top: 0,
-          right: 0,
-          bottom: 0,
-          left: 0,
-          toJSON: () => ({}),
-        };
-      },
-    );
     const state: AppState = {
       ...baseState,
       phase: 'idle',
@@ -328,8 +336,10 @@ describe('OverlayApp', () => {
     );
 
     const overlay = await screen.findByLabelText('Toph active');
-    expect(overlay.style.getPropertyValue('--rule-switcher-width')).toBe('840px');
-    expect(resizeOverlay).toHaveBeenCalledWith({ width: 872, height: 192 });
+    await waitFor(() => {
+      expect(readPillSize(overlay)).toEqual({ width: '840px', height: '168px' });
+    });
+    expect(resizeOverlay).toHaveBeenLastCalledWith({ width: 872, height: 184 });
 
     fireEvent.keyDown(window, { key: '6' });
     expect(selectRuleSwitcherPreset).toHaveBeenCalledWith('rule-6');
@@ -376,5 +386,169 @@ describe('OverlayApp', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Close rule switcher' }));
 
     expect(closeRuleSwitcher).toHaveBeenCalledOnce();
+  });
+
+  describe('while the pill changes size', () => {
+    const idleState: AppState = { ...baseState, phase: 'idle' };
+    const switchingState: AppState = {
+      ...idleState,
+      ruleSwitcher: { mode: 'selecting', selectedRulePresetId: null, message: null },
+    };
+    const restingWindow = { width: 300, height: 80 };
+    const switcherWindow = { width: 332, height: 184 };
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    async function advance(ms: number) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    }
+
+    it('keeps the window still through an ordinary dictation', async () => {
+      mockContentSize({ width: 190, height: 24 });
+      const resizeOverlay = vi.fn<DesktopApi['resizeOverlay']>(async () => {});
+      const { client, publish } = createLiveClient(idleState, { resizeOverlay });
+      render(<OverlayApp client={client} soundsEnabled={false} />);
+      await advance(1_000);
+      expect(resizeOverlay.mock.calls).toEqual([[restingWindow]]);
+
+      for (const phase of ['listening', 'transcribing', 'polishing', 'copied'] as const) {
+        await publish({ ...baseState, phase });
+        expect(readPillSize(screen.getByLabelText('Toph active'))).toEqual({
+          width: '192px',
+          height: '44px',
+        });
+        await advance(1_000);
+      }
+      await publish(idleState);
+      await advance(1_000);
+
+      expect(readPillSize(screen.getByLabelText('Toph ready'))).toEqual({
+        width: '72px',
+        height: '8px',
+      });
+      expect(resizeOverlay).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+      { phase: 'copied', text: 'Transcription copied' },
+      { phase: 'failed', text: 'Failed' },
+    ] as const)(
+      'sizes the $phase pill for its own text when an output device notice is active',
+      async ({ phase, text }) => {
+        mockContentSize({ width: 190, height: 24 });
+        vi.mocked(playSoundEvent).mockResolvedValue({ fallbackUsed: true });
+        let playSound: Parameters<DesktopApi['onSoundEvent']>[0] = () => {};
+        const resizeOverlay = vi.fn<DesktopApi['resizeOverlay']>(async () => {});
+        const { client, publish } = createLiveClient(baseState, {
+          resizeOverlay,
+          onSoundEvent: (listener) => {
+            playSound = listener;
+            return () => {};
+          },
+        });
+        render(<OverlayApp client={client} />);
+        await advance(1_000);
+
+        await publish({ ...baseState, phase });
+        await act(async () => {
+          playSound('done');
+        });
+        await advance(1_000);
+
+        const overlay = screen.getByLabelText('Toph active');
+        expect(screen.getByRole('heading', { name: text })).toBeTruthy();
+        expect(readPillSize(overlay)).toEqual({ width: '192px', height: '44px' });
+        expect(resizeOverlay.mock.calls).toEqual([[restingWindow]]);
+
+        // The notice is really active: it shows as soon as the result clears.
+        await publish(idleState);
+        await advance(100);
+        expect(
+          screen.getByRole('heading', { name: /is unavailable\. Using System Default\./ }),
+        ).toBeTruthy();
+        expect(readPillSize(overlay).width).toBe('320px');
+      },
+    );
+
+    it('grows the window before the pill and shrinks it after the pill settles', async () => {
+      mockContentSize({ width: 300, height: 166 });
+      let finishResize = () => {};
+      const resizeOverlay = vi.fn<DesktopApi['resizeOverlay']>(async () => {});
+      const { client, publish } = createLiveClient(idleState, { resizeOverlay });
+      render(<OverlayApp client={client} soundsEnabled={false} />);
+      await advance(1_000);
+      resizeOverlay.mockClear();
+      resizeOverlay.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishResize = resolve;
+          }),
+      );
+
+      await publish(switchingState);
+      expect(resizeOverlay.mock.calls).toEqual([[switcherWindow]]);
+      expect(readPillSize(screen.getByLabelText('Toph active')).width).toBe('72px');
+
+      await act(async () => {
+        finishResize();
+      });
+      expect(readPillSize(screen.getByLabelText('Toph active')).width).toBe('300px');
+      await advance(1_000);
+
+      await publish(idleState);
+      expect(readPillSize(screen.getByLabelText('Toph ready')).width).toBe('72px');
+      await advance(520);
+      expect(resizeOverlay).toHaveBeenCalledOnce();
+      await advance(100);
+      expect(resizeOverlay.mock.calls).toEqual([[switcherWindow], [restingWindow]]);
+    });
+
+    it('does not shrink the window when the pill grows again before settling', async () => {
+      mockContentSize({ width: 300, height: 166 });
+      const resizeOverlay = vi.fn<DesktopApi['resizeOverlay']>(async () => {});
+      const { client, publish } = createLiveClient(switchingState, { resizeOverlay });
+      render(<OverlayApp client={client} soundsEnabled={false} />);
+      await advance(1_000);
+
+      await publish(idleState);
+      await advance(200);
+      await publish(switchingState);
+      await advance(1_000);
+
+      expect(resizeOverlay.mock.calls).toEqual([[restingWindow], [switcherWindow]]);
+    });
+
+    it('still changes the pill when the window cannot be resized', async () => {
+      mockContentSize({ width: 300, height: 166 });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { client } = createLiveClient(switchingState, {
+        resizeOverlay: async () => {
+          throw new Error('no window');
+        },
+      });
+      render(<OverlayApp client={client} soundsEnabled={false} />);
+      await advance(0);
+
+      expect(readPillSize(screen.getByLabelText('Toph active')).width).toBe('300px');
+    });
+
+    it('keeps the last status only until the pill has closed', async () => {
+      const { client, publish } = createLiveClient(baseState);
+      render(<OverlayApp client={client} soundsEnabled={false} />);
+      await advance(1_000);
+
+      await publish(idleState);
+      expect(screen.getByText('Transcribing...')).toBeTruthy();
+      await advance(1_000);
+      expect(screen.queryByText('Transcribing...')).toBeNull();
+    });
   });
 });
